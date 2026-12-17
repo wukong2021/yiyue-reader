@@ -1,5 +1,7 @@
 # 一页 · 文本阅读器
 
+**在线版：<https://lx102911.github.io/yiyue-reader/>**
+
 一个纯前端的网页文本阅读器。双击 `index.html` 就能用，不需要服务器、不需要安装、不联网。
 
 ![界面预览](docs/preview.png)
