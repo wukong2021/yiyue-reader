@@ -237,6 +237,16 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
   box-shadow:0 0 0 3px rgba(168,93,112,.12);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent);
 }
+.tts-sentence.annotated{
+  background:rgba(255,224,130,.22);
+  text-decoration:underline;
+  text-decoration-color:#c58b2b;
+  text-decoration-thickness:2px;
+  text-underline-offset:4px;
+}
+.tts-sentence.annotated.active{
+  background:rgba(236,205,150,.30);
+}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:46px;padding-top:20px;border-top:1px solid var(--line)}
 .pager .btn{flex:1;padding:11px 10px;background:color-mix(in srgb,var(--card) 60%,transparent)}
 .pager .btn.ghost{border-color:var(--line)}
