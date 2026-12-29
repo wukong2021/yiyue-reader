@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="连接 GitHub 私有仓库的纯前端小说阅读器，支持 TXT 与 EPUB。">
-<title>一页 · 私有云端书架</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233f6b57'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%23fff' font-family='serif'%3E%E4%B8%80%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
+<meta name="description" content="梅笺，给丽梅的私人书房。连接 GitHub 私有仓库的纯前端小说阅读器，支持 TXT 与 EPUB。">
+<title>梅笺 · 给丽梅的私人书房</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23a85d70'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%23fff' font-family='serif'%3E%E6%A2%85%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=20261229">
 </head>
 <body data-theme="day">
 
@@ -15,11 +15,12 @@
 <section class="auth" id="authView">
   <div class="auth-card">
     <div class="brand auth-brand">
-      <span class="brand-mark">一</span>
-      <span class="brand-text">一页<em>私有云端书架</em></span>
+      <span class="brand-mark">梅</span>
+      <span class="brand-text">梅笺<em>给丽梅的私人书房</em></span>
     </div>
-    <h1>输入只读 Token，开始阅读</h1>
-    <p class="auth-sub">连接你的 GitHub 私有书库。Token 只保存在当前浏览器，只会发送给 GitHub API。</p>
+    <h1>欢迎来到丽梅的书房</h1>
+    <p class="auth-sub">输入只读 Token，打开专属书架。Token 只保存在当前浏览器，只会发送给 GitHub API。</p>
+    <p class="auth-dedication">这一页，为你而留。</p>
     <form id="authForm" autocomplete="off">
       <label class="field">
         <span>Fine-grained Token（Contents: Read-only）</span>
@@ -36,7 +37,7 @@
         </div>
       </details>
       <p class="form-error is-hidden" id="authError"></p>
-      <button class="btn primary big" id="authSubmit" type="submit">连接书库</button>
+      <button class="btn primary big" id="authSubmit" type="submit">打开书房</button>
     </form>
     <p class="auth-note">需要只读 Token？请向发布者索取。阅读器不会上传或修改小说文件。</p>
   </div>
@@ -49,8 +50,8 @@
 
   <aside class="shelf" id="shelf">
     <div class="brand">
-      <span class="brand-mark">一</span>
-      <span class="brand-text">一页<em>私有云端书架</em></span>
+      <span class="brand-mark">梅</span>
+      <span class="brand-text">梅笺<em>给丽梅的私人书房</em></span>
     </div>
 
     <div class="repo-chip" id="repoChip" title="当前书库">wukong2021/my-novel</div>
@@ -94,8 +95,8 @@
     <section class="stage" id="stage">
       <div class="welcome" id="welcome">
         <div class="welcome-art"><span></span><span></span><span></span></div>
-        <h1 id="welcomeTitle">从左侧选一本小说，<br>开始在任意浏览器阅读。</h1>
-        <p id="welcomeText">书库来自 GitHub 私有仓库。点开一本书会默认打开作品大纲，章节按顺序跨文件连续阅读。</p>
+        <h1 id="welcomeTitle">从左侧展开一本书，<br>开始在任意浏览器阅读。</h1>
+        <p id="welcomeText">书库来自 GitHub 私有仓库。点书名展开目录，点“作品大纲”开始阅读；章节按顺序跨文件连续阅读。</p>
         <button class="btn primary" id="pickBookBtn">打开书架</button>
       </div>
 
@@ -137,6 +138,6 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script src="fflate.min.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=20261229"></script>
 </body>
 </html>
