@@ -1,738 +1,1010 @@
-/* ===========================================================
-   一页 · 文本阅读器
-   纯前端实现：文件只在本机浏览器里解析，不上传任何服务器。
-   数据保存在 localStorage（书架、阅读进度、阅读偏好）。
-   =========================================================== */
-(function () {
+/* 一页 · 私有云端书架
+ * 基于 lx102911/yiyue-reader 的 fork，改造成只通过 GitHub API 读取私有仓库的纯前端阅读器。
+ * Token 只保存在本机 localStorage，仅随请求发往 api.github.com，不写入仓库或页面。
+ */
+(() => {
   'use strict';
 
-  const STORE_KEY = 'yiyue-reader-v1';
-  const $ = (sel) => document.querySelector(sel);
+  const API = 'https://api.github.com';
+  const LS_AUTH = 'yncloud.auth.v1';
+  const LS_PROGRESS = 'yncloud.progress.v1';
+  const LS_SETTINGS = 'yncloud.settings.v1';
+  const DEFAULTS = { owner: 'wukong2021', repo: 'my-novel' };
+  const TEXT_EXT = ['.txt', '.md', '.markdown'];
+  const BOOK_EXT = ['.txt', '.md', '.markdown', '.epub'];
+  const THEMES = ['day', 'sepia', 'night'];
+  const THEME_NAMES = { day: '日间', sepia: '护眼', night: '夜间' };
 
-  const DEFAULT_PREFS = { fontSize: 18, lineHeight: 1.9, theme: 'day', width: 'normal' };
+  const $ = (id) => document.getElementById(id);
+  const els = {};
+  [
+    'authView', 'authForm', 'tokenInput', 'tokenEye', 'ownerInput', 'repoInput',
+    'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'repoChip', 'refreshBtn',
+    'configBtn', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
+    'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
+    'stage', 'welcome', 'welcomeTitle', 'welcomeText', 'pickBookBtn', 'reader',
+    'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
+    'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
+    'overlay', 'dialog', 'toast'
+  ].forEach((id) => { els[id] = $(id); });
 
-  // 有些浏览器在 file:// 下会禁用 localStorage，探测一次并静默降级
-  let storageOK = true;
-  try {
-    localStorage.setItem('__probe__', '1');
-    localStorage.removeItem('__probe__');
-  } catch (err) {
-    storageOK = false;
+  const state = {
+    auth: readJson(LS_AUTH, null),
+    settings: Object.assign({ fontSize: 20, lineHeight: 1.9, theme: 'day' }, readJson(LS_SETTINGS, {})),
+    books: [],
+    book: null,
+    chapters: [],
+    chapterIndex: 0,
+    filter: '',
+    requestId: 0,
+    loadingBooks: false
+  };
+
+  /* ---------- 基础工具 ---------- */
+  function readJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+  function writeJson(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* 忽略隐私模式写入失败 */ }
+  }
+  function encodePath(path) {
+    return path.split('/').map(encodeURIComponent).join('/');
+  }
+  function safeDecode(value) {
+    try { return decodeURIComponent(value); } catch (_) { return value; }
+  }
+  function dirname(path) {
+    const i = path.lastIndexOf('/');
+    return i < 0 ? '' : path.slice(0, i);
+  }
+  function resolvePath(base, href) {
+    if (!href) return '';
+    let h = href.split('#')[0].split('?')[0];
+    h = safeDecode(h);
+    const parts = (base ? base.split('/') : []).concat(h.split('/'));
+    const out = [];
+    for (const part of parts) {
+      if (!part || part === '.') continue;
+      if (part === '..') { out.pop(); continue; }
+      out.push(part);
+    }
+    return out.join('/');
   }
 
-  let state = { books: [], activeId: null, prefs: Object.assign({}, DEFAULT_PREFS) };
-  let query = ''; // 当前搜索词，用于正文高亮
+  class ApiError extends Error {
+    constructor(status, message) { super(message); this.name = 'ApiError'; this.status = status; }
+  }
 
-  /* ================= 工具 ================= */
+  function friendlyError(status, detail) {
+    let msg;
+    if (status === 401) msg = 'Token 无效或已过期，请重新输入';
+    else if (status === 403) msg = '没有访问权限，或已触发 GitHub 访问频率限制';
+    else if (status === 404) msg = '仓库或文件不存在，或 Token 没有该仓库的 Contents 读取权限';
+    else if (status === 409) msg = '仓库为空或存在冲突';
+    else if (status === 422) msg = '请求参数不被 GitHub 接受';
+    else if (status >= 500) msg = 'GitHub 服务暂时不可用，请稍后重试';
+    else msg = 'GitHub 请求失败';
+    return detail ? `${msg}（${detail}）` : msg;
+  }
 
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  async function ghFetch(path, options = {}) {
+    if (!state.auth || !state.auth.token) throw new ApiError(401, '未配置 Token');
+    let res;
+    try {
+      res = await fetch(API + path, {
+        method: 'GET',
+        headers: {
+          'Accept': options.accept || 'application/vnd.github+json',
+          'Authorization': 'Bearer ' + state.auth.token,
+          'X-GitHub-Api-Version': '2022-11-28'
+        },
+        cache: 'no-store'
+      });
+    } catch (_) {
+      throw new ApiError(0, '网络连接失败，请检查网络后重试');
+    }
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const data = await res.json();
+        detail = data && data.message ? String(data.message) : '';
+      } catch (_) { /* 无 JSON 响应体 */ }
+      throw new ApiError(res.status, friendlyError(res.status, detail));
+    }
+    return res;
+  }
+  async function ghJson(path) {
+    const res = await ghFetch(path);
+    return res.json();
+  }
+  async function fetchRaw(path) {
+    const url = `/repos/${encodeURIComponent(state.auth.owner)}/${encodeURIComponent(state.auth.repo)}/contents/${encodePath(path)}?ref=${encodeURIComponent(state.auth.branch)}`;
+    const res = await ghFetch(url, { accept: 'application/vnd.github.raw+json' });
+    return res.arrayBuffer();
+  }
 
-  let toastTimer = null;
-  function toast(msg) {
-    const el = $('#toast');
-    el.textContent = msg;
-    el.classList.add('show');
+  /* ---------- 设置与主题 ---------- */
+  function applySettings() {
+    const theme = THEMES.includes(state.settings.theme) ? state.settings.theme : 'day';
+    document.body.dataset.theme = theme;
+    const size = Math.min(32, Math.max(16, Number(state.settings.fontSize) || 20));
+    const leading = Math.min(2.4, Math.max(1.5, Number(state.settings.lineHeight) || 1.9));
+    document.documentElement.style.setProperty('--prose-size', size + 'px');
+    document.documentElement.style.setProperty('--prose-leading', String(leading));
+  }
+  function saveSettings() {
+    state.settings.fontSize = Math.min(32, Math.max(16, Number(state.settings.fontSize) || 20));
+    state.settings.lineHeight = Math.min(2.4, Math.max(1.5, Number(state.settings.lineHeight) || 1.9));
+    writeJson(LS_SETTINGS, state.settings);
+    applySettings();
+  }
+  function cycleTheme() {
+    const i = THEMES.indexOf(state.settings.theme);
+    state.settings.theme = THEMES[(i + 1) % THEMES.length];
+    saveSettings();
+    toast('主题：' + THEME_NAMES[state.settings.theme]);
+  }
+
+  /* ---------- 状态栏 ---------- */
+  let toastTimer = 0;
+  function toast(text) {
+    els.toast.textContent = text;
+    els.toast.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2800);
+  }
+  function setStatus(text, kind) {
+    els.statusText.textContent = text;
+    els.statusDot.className = kind || '';
   }
 
-  const countChars = (text) => text.replace(/\s/g, '').length;
-
-  function formatCount(n) {
-    if (n >= 10000) return (n / 10000).toFixed(1).replace(/\.0$/, '') + ' 万字';
-    return n.toLocaleString() + ' 字';
+  /* ---------- 登录 ---------- */
+  function showAuth(message, prefill) {
+    els.authView.classList.remove('is-hidden');
+    els.app.classList.add('is-hidden');
+    closeDialog();
+    const src = prefill || state.auth || {};
+    els.ownerInput.value = src.owner || DEFAULTS.owner;
+    els.repoInput.value = src.repo || DEFAULTS.repo;
+    els.tokenInput.value = '';
+    els.authError.textContent = message || '';
+    els.authError.classList.toggle('is-hidden', !message);
+    els.authSubmit.disabled = false;
+    els.authSubmit.textContent = '连接书库';
+    setTimeout(() => { try { els.tokenInput.focus(); } catch (_) {} }, 50);
+  }
+  function authError(message) {
+    els.authError.textContent = message;
+    els.authError.classList.remove('is-hidden');
+  }
+  function showApp() {
+    els.authView.classList.add('is-hidden');
+    els.app.classList.remove('is-hidden');
+    els.repoChip.textContent = `${state.auth.owner}/${state.auth.repo}`;
+    document.title = `一页 · ${state.auth.repo}`;
+  }
+  function logout(message) {
+    const prev = state.auth || {};
+    removeAuth();
+    showAuth(message, prev);
+  }
+  function removeAuth() {
+    try { localStorage.removeItem(LS_AUTH); } catch (_) {}
+    state.auth = null;
+    state.books = [];
+    state.book = null;
+    state.chapters = [];
+    state.chapterIndex = 0;
+    state.requestId++;
+    els.books.replaceChildren();
+    els.bookCount.textContent = '0';
+    els.reader.classList.add('is-hidden');
+    els.welcome.classList.remove('is-hidden');
+    showShelfEmpty(false, false);
   }
 
-  /* ================= 本地存储 ================= */
+  async function connect(auth) {
+    const repoPath = `/repos/${encodeURIComponent(auth.owner)}/${encodeURIComponent(auth.repo)}`;
+    const repo = await ghJsonWithAuth(auth, repoPath);
+    auth.branch = repo.default_branch || 'main';
+    state.auth = auth;
+    writeJson(LS_AUTH, auth);
+    showApp();
+    applySettings();
+    setStatus('正在连接书库…', 'busy');
+    await loadBooks({ fromLogin: true });
+  }
 
-  function loadState() {
+  async function ghJsonWithAuth(auth, path) {
+    let res;
     try {
-      const raw = localStorage.getItem(STORE_KEY);
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      if (data && Array.isArray(data.books)) {
-        state.books = data.books;
-        state.activeId = data.activeId || null;
-        state.prefs = Object.assign({}, DEFAULT_PREFS, data.prefs || {});
+      res = await fetch(API + path, {
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': 'Bearer ' + auth.token,
+          'X-GitHub-Api-Version': '2022-11-28'
+        },
+        cache: 'no-store'
+      });
+    } catch (_) {
+      throw new ApiError(0, '网络连接失败，请检查网络后重试');
+    }
+    if (!res.ok) {
+      let detail = '';
+      try { const data = await res.json(); detail = data && data.message ? String(data.message) : ''; } catch (_) {}
+      throw new ApiError(res.status, friendlyError(res.status, detail));
+    }
+    return res.json();
+  }
+
+  /* ---------- 书库 ---------- */
+  function showShelfEmpty(empty, loading) {
+    els.shelfEmpty.classList.toggle('is-hidden', !empty);
+    els.shelfLoading.classList.toggle('is-hidden', !loading);
+  }
+
+  async function loadBooks(options = {}) {
+    if (!state.auth) return;
+    state.loadingBooks = true;
+    showShelfEmpty(false, true);
+    setStatus('正在读取书库…', 'busy');
+    try {
+      const base = `/repos/${encodeURIComponent(state.auth.owner)}/${encodeURIComponent(state.auth.repo)}`;
+      let tree;
+      try {
+        tree = await ghJson(`${base}/git/trees/${encodeURIComponent(state.auth.branch)}?recursive=1`);
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 404 || err.status === 409)) {
+          tree = { tree: [] }; // 空仓库还没有提交树
+        } else {
+          throw err;
+        }
+      }
+      const entries = Array.isArray(tree.tree) ? tree.tree : [];
+      state.books = entries
+        .filter((item) => item && item.type === 'blob' && isBookFile(item.path))
+        .map((item) => {
+          const baseName = item.path.split('/').pop();
+          const extMatch = baseName.match(/\.[^.]+$/);
+          const ext = extMatch ? extMatch[0].toLowerCase() : '';
+          return {
+            path: item.path,
+            sha: item.sha || '',
+            size: Number(item.size) || 0,
+            ext,
+            title: baseName.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim() || baseName
+          };
+        })
+        .sort((a, b) => a.path.localeCompare(b.path, 'zh-CN', { numeric: true }));
+      if (tree.truncated) toast('仓库文件较多，仅列出了 GitHub 返回的首批文件');
+      els.bookCount.textContent = String(state.books.length);
+      renderBooks();
+      showShelfEmpty(state.books.length === 0, false);
+      if (state.books.length === 0) {
+        setStatus('书库为空，请先发布小说');
+      } else {
+        setStatus(`书库已就绪 · ${state.books.length} 本`, '');
+      }
+      if (state.book && !state.books.some((b) => b.path === state.book.path)) {
+        state.book = null;
+        state.chapters = [];
+        els.reader.classList.add('is-hidden');
+        els.welcome.classList.remove('is-hidden');
+      }
+      if (options.fromLogin) {
+        const prog = loadProgress();
+        if (prog && state.books.some((b) => b.path === prog.path)) {
+          openBook(prog.path, { showError: false });
+        }
       }
     } catch (err) {
-      console.warn('读取本地书架失败', err);
+      handleError(err);
+    } finally {
+      state.loadingBooks = false;
+      showShelfEmpty(state.books.length === 0 && !state.loadingBooks, false);
     }
   }
 
-  function saveState() {
-    if (!storageOK) return;
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(state));
-    } catch (err) {
-      toast('书太多或太长，本次无法保存到书架，但可以继续读');
-    }
+  function isBookFile(path) {
+    if (!path) return false;
+    const lower = path.toLowerCase();
+    if (!BOOK_EXT.some((ext) => lower.endsWith(ext))) return false;
+    return !path.split('/').some((part) => part.startsWith('.'));
   }
 
-  /* ================= 文本解析 ================= */
-
-  // 识别章节标题：第X章 / Chapter N / 序章 / 前言 / Markdown 标题
-  // 标题后面可以跟副标题，所以匹配的是"前缀"而不是整行
-  const HEADING = /^(?:#{1,3}\s+.+|第\s*[〇零一二三四五六七八九十百千万两\d]+\s*[章节回卷篇部集讲].*|chapter\s+[\divxlc]+.*|序章.*|序言.*|前言.*|后记.*|楔子.*|引子.*|尾声.*|附录.{0,20})$/i;
-
-  function splitChapters(text) {
-    const lines = text.replace(/\r\n?/g, '\n').split('\n');
-    const marks = [];
-
-    lines.forEach((line, i) => {
-      const t = line.trim();
-      if (t && t.length <= 40 && HEADING.test(t)) marks.push(i);
+  function renderBooks() {
+    const query = state.filter.trim().toLowerCase();
+    const list = state.books.filter((b) => {
+      if (!query) return true;
+      return b.title.toLowerCase().includes(query) || b.path.toLowerCase().includes(query);
     });
-
-    if (!marks.length) return [{ title: '正文', lines: lines }];
-
-    // 第一章之前如果还有内容，单独成一章
-    if (marks[0] > 0 && lines.slice(0, marks[0]).join('').trim()) marks.unshift(0);
-
-    return marks.map((start, i) => {
-      const end = i + 1 < marks.length ? marks[i + 1] : lines.length;
-      const raw = lines[start].trim();
-      return {
-        title: raw.replace(/^#{1,3}\s+/, '') || '正文',
-        lines: lines.slice(start, end)
-      };
-    });
-  }
-
-  function chapterOffsets(chapters) {
-    let acc = 0;
-    return chapters.map((ch) => {
-      const start = acc;
-      acc += ch.lines.join('\n').length + 1;
-      return start;
-    });
-  }
-
-  function activeBook() {
-    return state.books.find((b) => b.id === state.activeId) || null;
-  }
-
-  /* ================= 渲染：书架 ================= */
-
-  function renderShelf() {
-    const list = $('#books');
-    list.innerHTML = '';
-    $('#bookCount').textContent = state.books.length;
-    $('#shelfEmpty').classList.toggle('is-hidden', state.books.length > 0);
-
-    state.books.forEach((book) => {
-      const chapters = splitChapters(book.text);
-      const pct = Math.round(((book.chapterIndex + 1) / chapters.length) * 100);
-
-      const row = document.createElement('li');
-      row.className = 'book-row';
-
-      const btn = document.createElement('button');
-      btn.className = 'book' + (book.id === state.activeId ? ' active' : '');
-      btn.type = 'button';
-
-      const cover = document.createElement('span');
-      cover.className = 'cover';
-      cover.textContent = (book.name || '文').slice(0, 1);
-
-      const textBox = document.createElement('span');
-      const name = document.createElement('span');
-      name.className = 'book-name';
-      name.textContent = book.name;
-      const meta = document.createElement('span');
-      meta.className = 'book-meta';
-      meta.textContent = book.id === state.activeId ? pct + '% 已读' : formatCount(countChars(book.text));
-      textBox.appendChild(name);
-      textBox.appendChild(meta);
-
-      btn.appendChild(cover);
-      btn.appendChild(textBox);
-      btn.addEventListener('click', () => openBook(book.id));
-
-      const del = document.createElement('button');
-      del.className = 'book-del';
-      del.type = 'button';
-      del.title = '从书架移除';
-      del.textContent = '×';
-      del.addEventListener('click', (e) => {
-        e.stopPropagation();
-        removeBook(book.id);
-      });
-
-      row.appendChild(btn);
-      row.appendChild(del);
-      list.appendChild(row);
-    });
-  }
-
-  /* ================= 渲染：正文 ================= */
-
-  function buildProse(lines, title) {
-    // 首行若就是标题，正文里不再重复
-    let body = lines.slice();
-    if (body.length && body[0].trim() === title) body = body.slice(1);
-
-    const frag = document.createDocumentFragment();
-    const blocks = body.join('\n').split(/\n\s*\n/);
-
-    blocks.forEach((block) => {
-      const text = block.trim();
-      if (!text) return;
-      const p = document.createElement('p');
-      text.split('\n').forEach((line, i) => {
-        if (i) p.appendChild(document.createElement('br'));
-        p.appendChild(document.createTextNode(line));
-      });
-      frag.appendChild(p);
-    });
-
-    if (!frag.childNodes.length) {
-      const p = document.createElement('p');
-      p.textContent = '（这一章没有正文）';
-      frag.appendChild(p);
-    }
-    return frag;
-  }
-
-  // 在正文里把搜索词包成 <mark>，只操作文本节点，避免破坏结构
-  function highlightIn(root, needle) {
-    if (!needle) return;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-    const nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-
-    const lower = needle.toLowerCase();
-    nodes.forEach((node) => {
-      const text = node.nodeValue;
-      let hit = text.toLowerCase().indexOf(lower);
-      if (hit === -1) return;
-
-      const frag = document.createDocumentFragment();
-      let pos = 0;
-      while (hit !== -1) {
-        if (hit > pos) frag.appendChild(document.createTextNode(text.slice(pos, hit)));
-        const mark = document.createElement('mark');
-        mark.textContent = text.substr(hit, needle.length);
-        frag.appendChild(mark);
-        pos = hit + needle.length;
-        hit = text.toLowerCase().indexOf(lower, pos);
-      }
-      if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
-      if (node.parentNode) node.parentNode.replaceChild(frag, node);
-    });
-  }
-
-  function renderReader() {
-    const book = activeBook();
-    const reader = $('#reader');
-    const empty = $('#empty');
-
-    if (!book) {
-      reader.classList.add('is-hidden');
-      empty.classList.remove('is-hidden');
-      $('#crumbBook').textContent = '未选择';
-      $('#crumbChapter').textContent = '—';
-      $('#statusText').textContent = '准备好了';
-      $('#progressText').textContent = '0%';
-      $('#progressBar').style.width = '0%';
-      document.title = '一页 · 文本阅读器';
+    els.books.replaceChildren();
+    if (state.books.length === 0) {
+      showShelfEmpty(true, false);
       return;
     }
-
-    const chapters = splitChapters(book.text);
-    book.chapterIndex = Math.min(Math.max(0, book.chapterIndex || 0), chapters.length - 1);
-    const chapter = chapters[book.chapterIndex];
-    const chars = countChars(book.text);
-
-    empty.classList.add('is-hidden');
-    reader.classList.remove('is-hidden');
-
-    $('#crumbBook').textContent = book.name;
-    $('#crumbChapter').textContent = chapter.title;
-    $('#metaSource').textContent = book.source || '本机文件';
-    $('#metaChars').textContent = formatCount(chars);
-    $('#metaTime').textContent = '约 ' + Math.max(1, Math.ceil(chars / 400)) + ' 分钟';
-
-    $('#chapterTitle').textContent = chapter.title;
-
-    const prose = $('#prose');
-    prose.innerHTML = '';
-    prose.appendChild(buildProse(chapter.lines, chapter.title));
-    highlightIn(prose, query);
-
-    $('#tocBtn').textContent = '目录 · ' + (book.chapterIndex + 1) + ' / ' + chapters.length;
-    $('#prevBtn').disabled = book.chapterIndex === 0;
-    $('#nextBtn').disabled = book.chapterIndex >= chapters.length - 1;
-
-    const pct = Math.round(((book.chapterIndex + 1) / chapters.length) * 100);
-    $('#progressText').textContent = pct + '%';
-    $('#progressBar').style.width = pct + '%';
-    $('#statusText').textContent = '正在读 · ' + chapter.title;
-    document.title = book.name + ' — 一页';
-  }
-
-  function applyPrefs() {
-    const prefs = state.prefs;
-    document.body.dataset.theme = prefs.theme;
-    document.documentElement.style.setProperty('--prose-size', prefs.fontSize + 'px');
-    document.documentElement.style.setProperty('--prose-height', prefs.lineHeight);
-    const widths = { narrow: '34rem', normal: '42rem', wide: '54rem' };
-    document.documentElement.style.setProperty('--reader-width', widths[prefs.width] || widths.normal);
-  }
-
-  function renderAll() {
-    applyPrefs();
-    renderShelf();
-    renderReader();
-  }
-
-  /* ================= 书架操作 ================= */
-
-  function addBook(name, text, source) {
-    const book = {
-      id: uid(),
-      name: (name || '未命名文档').replace(/\.[^.]+$/, '').slice(0, 60),
-      text: text,
-      source: source || '本机文件',
-      chapterIndex: 0,
-      added: Date.now()
-    };
-    state.books.unshift(book);
-    state.activeId = book.id;
-    saveState();
-    renderAll();
-    $('#shelf').classList.remove('open');
-    return book;
-  }
-
-  function openBook(id) {
-    state.activeId = id;
-    query = '';
-    saveState();
-    renderAll();
-    $('#stage').scrollTop = 0;
-    $('#shelf').classList.remove('open');
-  }
-
-  function removeBook(id) {
-    const book = state.books.find((b) => b.id === id);
-    if (!book) return;
-    if (!confirm('从书架移除《' + book.name + '》？原文不会被删除。')) return;
-    state.books = state.books.filter((b) => b.id !== id);
-    if (state.activeId === id) state.activeId = state.books[0] ? state.books[0].id : null;
-    saveState();
-    renderAll();
-    toast('已移除');
-  }
-
-  function goChapter(delta) {
-    const book = activeBook();
-    if (!book) return;
-    const chapters = splitChapters(book.text);
-    const next = book.chapterIndex + delta;
-    if (next < 0 || next >= chapters.length) return;
-    book.chapterIndex = next;
-    saveState();
-    renderReader();
-    renderShelf();
-    $('#stage').scrollTop = 0;
-  }
-
-  /* ================= 读文件 ================= */
-
-  // 先按 UTF-8 严格解码，失败再逐个尝试中文常见编码
-  function decodeBuffer(buf) {
-    const strict = ['utf-8', 'gb18030', 'big5', 'shift_jis'];
-    for (const enc of strict) {
-      try {
-        const text = new TextDecoder(enc, { fatal: true }).decode(buf);
-        return { text: text, encoding: enc.toUpperCase() };
-      } catch (err) { /* 换下一个 */ }
+    if (list.length === 0) {
+      const li = document.createElement('li');
+      const p = document.createElement('p');
+      p.className = 'shelf-empty';
+      p.textContent = '没有匹配的书名。';
+      li.appendChild(p);
+      els.books.appendChild(li);
+      return;
     }
-    return { text: new TextDecoder('utf-8').decode(buf), encoding: 'UTF-8（容错）' };
-  }
-
-  function handleFiles(files) {
-    const list = Array.from(files || []);
-    if (!list.length) return;
-    let done = 0;
-
-    list.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = decodeBuffer(reader.result);
-        addBook(file.name, result.text, result.encoding + ' · 本机文件');
-        done += 1;
-        if (done === list.length) toast('已加入书架：' + done + ' 个文件');
-      };
-      reader.onerror = () => toast('读取失败：' + file.name);
-      reader.readAsArrayBuffer(file);
-    });
-  }
-
-  /* ================= 弹层 ================= */
-
-  function openDialog(opts) {
-    const overlay = $('#overlay');
-    const box = $('#dialog');
-    box.innerHTML = '';
-
-    const head = document.createElement('div');
-    head.className = 'dialog-head';
-    const h2 = document.createElement('h2');
-    h2.textContent = opts.title || '';
-    const close = document.createElement('button');
-    close.className = 'close';
-    close.type = 'button';
-    close.textContent = '×';
-    close.addEventListener('click', closeDialog);
-    head.appendChild(h2);
-    head.appendChild(close);
-
-    const body = document.createElement('div');
-    body.className = 'dialog-body';
-    if (typeof opts.body === 'string') body.innerHTML = opts.body;
-    else if (opts.body) body.appendChild(opts.body);
-
-    box.appendChild(head);
-    box.appendChild(body);
-
-    if (opts.foot && opts.foot.length) {
-      const foot = document.createElement('div');
-      foot.className = 'dialog-foot';
-      opts.foot.forEach((item) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = item.cls || 'btn';
-        btn.textContent = item.label;
-        btn.addEventListener('click', () => item.onClick(btn));
-        foot.appendChild(btn);
-      });
-      box.appendChild(foot);
-    }
-
-    overlay.classList.remove('is-hidden');
-    if (opts.onOpen) opts.onOpen(body);
-  }
-
-  function closeDialog() {
-    $('#overlay').classList.add('is-hidden');
-    $('#dialog').innerHTML = '';
-  }
-
-  /* ================= 搜索 ================= */
-
-  function openSearch() {
-    const book = activeBook();
-    if (!book) { toast('先选一本书'); return; }
-
-    const wrap = document.createElement('div');
-    const input = document.createElement('input');
-    input.className = 'field';
-    input.placeholder = '在当前这本书里搜索…';
-    input.value = query;
-    const list = document.createElement('ul');
-    list.className = 'results';
-    wrap.appendChild(input);
-    wrap.appendChild(list);
-
-    const chapters = splitChapters(book.text);
-    const offsets = chapterOffsets(chapters);
-
-    const run = () => {
-      const q = input.value.trim();
-      list.innerHTML = '';
-      if (!q) return;
-
-      const hits = [];
-      chapters.forEach((ch, ci) => {
-        const text = ch.lines.join('\n');
-        let from = 0;
-        while (hits.length < 60) {
-          const idx = text.toLowerCase().indexOf(q.toLowerCase(), from);
-          if (idx === -1) break;
-          hits.push({ chapterIdx: ci, title: ch.title, text: text, idx: idx });
-          from = idx + q.length;
-        }
-      });
-
-      if (!hits.length) {
-        const li = document.createElement('li');
-        li.textContent = '没有找到「' + q + '」';
-        li.style.cssText = 'padding:12px;color:var(--muted);font-size:12.5px';
-        list.appendChild(li);
-        return;
-      }
-
-      hits.forEach((hit) => {
-        const li = document.createElement('li');
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'result';
-
-        const head = document.createElement('b');
-        head.textContent = '第 ' + (hit.chapterIdx + 1) + ' 章 · ' + hit.title;
-        btn.appendChild(head);
-
-        const start = Math.max(0, hit.idx - 30);
-        const end = Math.min(hit.text.length, hit.idx + q.length + 40);
-        const before = (start > 0 ? '…' : '') + hit.text.slice(start, hit.idx);
-        const mid = hit.text.substr(hit.idx, q.length);
-        const after = hit.text.slice(hit.idx + q.length, end) + (end < hit.text.length ? '…' : '');
-        btn.appendChild(document.createTextNode(before.replace(/\n/g, ' ')));
-        const mark = document.createElement('mark');
-        mark.textContent = mid;
-        btn.appendChild(mark);
-        btn.appendChild(document.createTextNode(after.replace(/\n/g, ' ')));
-
-        btn.addEventListener('click', () => {
-          query = q;
-          book.chapterIndex = hit.chapterIdx;
-          saveState();
-          closeDialog();
-          renderReader();
-          renderShelf();
-          $('#stage').scrollTop = 0;
-        });
-
-        li.appendChild(btn);
-        list.appendChild(li);
-      });
-    };
-
-    input.addEventListener('input', run);
-    openDialog({
-      title: '全文搜索',
-      body: wrap,
-      foot: [{ label: '清除高亮', cls: 'btn', onClick: () => { query = ''; renderReader(); closeDialog(); } }],
-      onOpen: () => { run(); input.focus(); }
-    });
-  }
-
-  /* ================= 目录 ================= */
-
-  function openToc() {
-    const book = activeBook();
-    if (!book) { toast('先选一本书'); return; }
-    const chapters = splitChapters(book.text);
-
-    const list = document.createElement('ul');
-    list.className = 'results';
-
-    chapters.forEach((ch, i) => {
+    for (const book of list) {
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'result' + (i === book.chapterIndex ? ' current' : '');
-
-      const head = document.createElement('b');
-      head.textContent = '第 ' + (i + 1) + ' 章 · ' + countChars(ch.lines.join('')) + ' 字';
-      btn.appendChild(head);
-      btn.appendChild(document.createTextNode(ch.title));
-
-      btn.addEventListener('click', () => {
-        book.chapterIndex = i;
-        saveState();
-        closeDialog();
-        renderReader();
-        renderShelf();
-        $('#stage').scrollTop = 0;
-      });
-
+      btn.className = 'book-btn' + (state.book && state.book.path === book.path ? ' active' : '');
+      btn.title = book.path;
+      const name = document.createElement('span');
+      name.className = 'book-name';
+      name.textContent = book.title;
+      const ext = document.createElement('span');
+      ext.className = 'book-ext';
+      ext.textContent = book.ext.replace('.', '').toUpperCase();
+      name.appendChild(ext);
+      const path = document.createElement('span');
+      path.className = 'book-path';
+      path.textContent = book.path;
+      btn.append(name, path);
+      btn.addEventListener('click', () => openBook(book.path));
       li.appendChild(btn);
-      list.appendChild(li);
-    });
-
-    openDialog({ title: '目录 · 共 ' + chapters.length + ' 章', body: list });
+      els.books.appendChild(li);
+    }
   }
 
-  /* ================= 阅读设置 ================= */
+  /* ---------- 打开与解析 ---------- */
+  async function openBook(path, options = {}) {
+    const book = state.books.find((b) => b.path === path);
+    if (!book) return;
+    if (state.book && state.book.path === path && state.chapters.length) {
+      showReader();
+      closeShelf();
+      return;
+    }
+    const requestId = ++state.requestId;
+    setStatus(`正在加载《${book.title}》…`, 'busy');
+    try {
+      const buffer = await fetchRaw(book.path);
+      if (requestId !== state.requestId) return;
+      let chapters;
+      if (book.ext === '.epub') {
+        chapters = parseEpub(buffer);
+      } else {
+        chapters = parseTxt(decodeText(buffer));
+      }
+      if (!chapters.length) throw new Error('没有解析到可阅读的内容');
+      state.book = book;
+      state.chapters = chapters;
+      state.chapterIndex = 0;
+      const prog = loadProgress();
+      if (prog && prog.path === path && Number.isInteger(prog.chapterIndex) && prog.chapterIndex >= 0 && prog.chapterIndex < chapters.length) {
+        state.chapterIndex = prog.chapterIndex;
+      }
+      els.crumbBook.textContent = book.title;
+      const chars = chapters.reduce((sum, ch) => sum + ch.text.length, 0);
+      els.metaChars.textContent = `${chars.toLocaleString()} 字`;
+      els.metaTime.textContent = `约 ${Math.max(1, Math.ceil(chars / 400))} 分钟`;
+      els.metaSource.textContent = 'GitHub 私有仓库';
+      showReader();
+      renderChapter(false);
+      renderBooks();
+      closeShelf();
+      setStatus('加载完成', '');
+    } catch (err) {
+      if (requestId === state.requestId) {
+        handleError(err);
+        if (options.showError !== false && err && err.message) toast(err.message);
+      }
+    }
+  }
 
-  function openSettings() {
-    const prefs = state.prefs;
-    const body = document.createElement('div');
+  function showReader() {
+    els.welcome.classList.add('is-hidden');
+    els.reader.classList.remove('is-hidden');
+  }
 
-    const makeSeg = (label, options, current, onPick) => {
-      const row = document.createElement('div');
-      row.className = 'setting';
-      const name = document.createElement('span');
-      name.textContent = label;
-      const seg = document.createElement('div');
-      seg.className = 'seg';
-      options.forEach((opt) => {
+  function decodeText(buffer) {
+    const bytes = new Uint8Array(buffer);
+    for (const encoding of ['utf-8', 'gb18030', 'big5', 'shift_jis']) {
+      try {
+        const decoder = new TextDecoder(encoding, { fatal: true });
+        return decoder.decode(bytes).replace(/^\uFEFF/, '');
+      } catch (_) { /* 尝试下一种编码 */ }
+    }
+    return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+  }
+
+  function headingOf(line) {
+    const s = line.trim();
+    if (!s || s.length > 90) return null;
+    let m = s.match(/^#{1,4}\s+(.+)$/);
+    if (m) return m[1].trim();
+    m = s.match(/^(第[零〇一二三四五六七八九十百千万两0-9]{1,12}(?:章|回|节|卷|部|篇|集))[\s:：、.．\-—_]*.{0,60}$/);
+    if (m) return s;
+    m = s.match(/^(?:序章|序言|楔子|引子|前言|后记|尾声|番外|终章|大结局)(?:[\s:：、.．\-—_]*.{0,50})?$/);
+    if (m) return s;
+    m = s.match(/^(Chapter\s+[0-9IVXLC]+(?:[\s:：.\-—_]*.{0,60})?)$/i);
+    if (m) return s;
+    return null;
+  }
+
+  function parseTxt(text) {
+    text = text.replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
+    const lines = text.split('\n');
+    const chapters = [];
+    const preface = [];
+    let current = null;
+    const flush = () => {
+      if (!current) return;
+      const body = current.lines.join('\n').trim();
+      if (body) chapters.push({ title: current.title, text: body });
+      current = null;
+    };
+    for (const line of lines) {
+      const heading = headingOf(line);
+      if (heading) {
+        flush();
+        current = { title: heading, lines: [] };
+      } else if (current) {
+        current.lines.push(line);
+      } else {
+        preface.push(line);
+      }
+    }
+    flush();
+    if (chapters.length) {
+      const pre = preface.join('\n').trim();
+      if (pre) chapters.unshift({ title: '开始', text: pre });
+      return chapters;
+    }
+    const clean = text.trim();
+    if (!clean) return [];
+    return splitLongText(clean);
+  }
+
+  function splitLongText(text) {
+    const target = 4500;
+    const paragraphs = text.split(/\n{2,}/);
+    const chunks = [];
+    let current = '';
+    for (const para of paragraphs) {
+      const piece = para.trim();
+      if (!piece) continue;
+      if (current && current.length + piece.length + 2 > target) {
+        chunks.push(current);
+        current = '';
+      }
+      current += (current ? '\n\n' : '') + piece;
+    }
+    if (current) chunks.push(current);
+    return chunks
+      .map((chunk, i) => ({ title: `第 ${i + 1} 节`, text: chunk }))
+      .filter((ch) => ch.text.trim());
+  }
+
+  /* ---------- EPUB ---------- */
+  function parseEpub(buffer) {
+    if (typeof fflate === 'undefined' || !fflate.unzipSync) {
+      throw new Error('EPUB 解析组件加载失败，请刷新页面重试');
+    }
+    let files;
+    try {
+      files = fflate.unzipSync(new Uint8Array(buffer));
+    } catch (_) {
+      throw new Error('EPUB 文件损坏，或不是有效的 EPUB 压缩包');
+    }
+    const keys = Object.keys(files);
+    const exact = new Map();
+    keys.forEach((k) => exact.set(normalizeZipPath(k), k));
+    const lowerMap = new Map();
+    keys.forEach((k) => lowerMap.set(normalizeZipPath(k).toLowerCase(), k));
+    function find(name) {
+      const normalized = normalizeZipPath(safeDecode(name));
+      if (exact.has(normalized)) return files[exact.get(normalized)];
+      const hit = lowerMap.get(normalized.toLowerCase());
+      return hit ? files[hit] : null;
+    }
+    const readText = (name) => {
+      const bytes = find(name);
+      if (!bytes) return null;
+      return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+    };
+
+    const containerXml = readText('META-INF/container.xml');
+    if (!containerXml) throw new Error('EPUB 缺少 container.xml');
+    const container = parseXml(containerXml);
+    const rootfile = byTag(container, 'rootfile')[0];
+    if (!rootfile) throw new Error('EPUB 缺少 rootfile 描述');
+    const opfPath = safeDecode(rootfile.getAttribute('full-path') || '');
+    const opfXml = readText(opfPath);
+    if (!opfXml) throw new Error('EPUB 缺少 OPF 文件');
+    const opf = parseXml(opfXml);
+
+    const manifest = {};
+    for (const item of byTag(opf, 'item')) {
+      const id = item.getAttribute('id');
+      if (!id) continue;
+      manifest[id] = {
+        href: resolvePath(dirname(opfPath), item.getAttribute('href') || ''),
+        type: item.getAttribute('media-type') || ''
+      };
+    }
+    let refs = byTag(opf, 'itemref')
+      .map((ref) => ref.getAttribute('idref'))
+      .filter((id) => id && manifest[id]);
+    if (!refs.length) {
+      refs = Object.keys(manifest).filter((id) => /html|xhtml|xml/i.test(manifest[id].type));
+    }
+    const chapters = [];
+    for (const id of refs) {
+      const item = manifest[id];
+      if (!item || !item.href) continue;
+      if (!/\.(x?html?|xml)$/i.test(item.href)) continue;
+      const html = readText(item.href);
+      if (!html) continue;
+      const doc = parseHtml(html);
+      const body = doc.body || doc.querySelector('body') || doc.documentElement;
+      if (!body) continue;
+      const text = htmlToText(body);
+      if (text.replace(/\s+/g, '').length < 20) continue;
+      let title = '';
+      const h = body.querySelector('h1,h2,h3,h4');
+      if (h) title = (h.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!title) {
+        const t = doc.querySelector('title');
+        if (t) title = (t.textContent || '').replace(/\s+/g, ' ').trim();
+      }
+      title = title.slice(0, 90) || `第 ${chapters.length + 1} 章`;
+      chapters.push({ title, text });
+    }
+    if (!chapters.length) throw new Error('EPUB 中没有可读取的正文');
+    return chapters;
+  }
+
+  function normalizeZipPath(path) {
+    return String(path || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+  }
+  function parseXml(text) {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('EPUB 结构解析失败');
+    return doc;
+  }
+  function parseHtml(text) {
+    let doc = new DOMParser().parseFromString(text, 'application/xhtml+xml');
+    if (doc.getElementsByTagName('parsererror').length || !doc.querySelector('body')) {
+      doc = new DOMParser().parseFromString(text, 'text/html');
+    }
+    return doc;
+  }
+  function byTag(doc, name) {
+    const ns = doc.getElementsByTagNameNS ? doc.getElementsByTagNameNS('*', name) : [];
+    if (ns && ns.length) return Array.from(ns);
+    return Array.from(doc.getElementsByTagName(name));
+  }
+  const BLOCK_TAGS = new Set([
+    'p', 'div', 'section', 'article', 'header', 'footer', 'aside', 'blockquote',
+    'li', 'ul', 'ol', 'tr', 'table', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'figcaption'
+  ]);
+  function htmlToText(node) {
+    let out = '';
+    (function walk(n) {
+      if (n.nodeType === 3) {
+        out += String(n.nodeValue || '').replace(/\u00a0/g, ' ');
+        return;
+      }
+      if (n.nodeType !== 1) return;
+      const tag = n.tagName.toLowerCase();
+      if (tag === 'script' || tag === 'style' || tag === 'svg' || tag === 'nav' || tag === 'rt' || tag === 'rp' || tag === 'noscript') return;
+      if (tag === 'br') { out += '\n'; return; }
+      const isBlock = BLOCK_TAGS.has(tag);
+      if (isBlock) out += '\n';
+      for (const child of n.childNodes) walk(child);
+      if (isBlock) out += '\n';
+    })(node);
+    return out
+      .replace(/[ \t]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  /* ---------- 阅读 ---------- */
+  function renderChapter(save = true) {
+    if (!state.book || !state.chapters.length) return;
+    state.chapterIndex = Math.max(0, Math.min(state.chapters.length - 1, state.chapterIndex));
+    const chapter = state.chapters[state.chapterIndex];
+    els.chapterTitle.textContent = chapter.title;
+    const fragment = document.createDocumentFragment();
+    for (const part of chapter.text.split(/\n+/)) {
+      const line = part.trim();
+      if (!line) continue;
+      const p = document.createElement('p');
+      p.textContent = line;
+      fragment.appendChild(p);
+    }
+    els.prose.replaceChildren(fragment);
+    els.crumbChapter.textContent = chapter.title;
+    els.prevBtn.disabled = state.chapterIndex === 0;
+    els.nextBtn.disabled = state.chapterIndex === state.chapters.length - 1;
+    els.tocBtn.textContent = `目录 · ${state.chapterIndex + 1} / ${state.chapters.length}`;
+    els.stage.scrollTop = 0;
+    const percent = Math.round(((state.chapterIndex + 1) / state.chapters.length) * 100);
+    els.progressText.textContent = percent + '%';
+    els.progressBar.style.width = percent + '%';
+    if (save) saveProgress();
+  }
+  function loadProgress() {
+    return readJson(LS_PROGRESS, null);
+  }
+  function saveProgress() {
+    if (!state.book) return;
+    writeJson(LS_PROGRESS, { path: state.book.path, chapterIndex: state.chapterIndex });
+  }
+  function goChapter(delta) {
+    if (!state.book || !state.chapters.length) return;
+    const next = state.chapterIndex + delta;
+    if (next < 0 || next >= state.chapters.length) return;
+    state.chapterIndex = next;
+    renderChapter();
+  }
+  function openToc() {
+    if (!state.chapters.length) { toast('请先选择一本小说'); return; }
+    openDialog('目录', (body) => {
+      const list = document.createElement('ul');
+      list.className = 'toc-list';
+      state.chapters.forEach((chapter, i) => {
+        const li = document.createElement('li');
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.textContent = opt.label;
-        if (opt.value === current) btn.classList.add('on');
+        btn.className = 'toc-item' + (i === state.chapterIndex ? ' active' : '');
+        const num = document.createElement('span');
+        num.className = 'toc-num';
+        num.textContent = String(i + 1).padStart(2, '0');
+        const title = document.createElement('span');
+        title.textContent = chapter.title;
+        btn.append(num, title);
         btn.addEventListener('click', () => {
-          Array.from(seg.children).forEach((c) => c.classList.remove('on'));
-          btn.classList.add('on');
-          onPick(opt.value);
-          applyPrefs();
+          state.chapterIndex = i;
+          renderChapter();
+          closeDialog();
+        });
+        li.appendChild(btn);
+        list.appendChild(li);
+      });
+      body.appendChild(list);
+      const active = list.querySelector('.toc-item.active');
+      if (active && active.scrollIntoView) active.scrollIntoView({ block: 'center' });
+    });
+  }
+  function openSearch() {
+    if (!state.chapters.length) { toast('请先选择一本小说'); return; }
+    openDialog('搜索全文', (body) => {
+      const form = document.createElement('form');
+      form.className = 'search-form';
+      const input = document.createElement('input');
+      input.className = 'input';
+      input.type = 'search';
+      input.placeholder = '输入关键词，搜索整本书';
+      input.autocomplete = 'off';
+      const submit = document.createElement('button');
+      submit.type = 'submit';
+      submit.className = 'btn primary';
+      submit.textContent = '搜索';
+      form.append(input, submit);
+      const results = document.createElement('div');
+      body.append(form, results);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        runSearch(input.value, results);
+      });
+      setTimeout(() => { try { input.focus(); } catch (_) {} }, 50);
+    });
+  }
+  function runSearch(query, container) {
+    const q = String(query || '').trim();
+    container.replaceChildren();
+    if (!q) { container.textContent = '请输入关键词。'; return; }
+    const needle = q.toLowerCase();
+    let found = 0;
+    const limit = 80;
+    for (let ci = 0; ci < state.chapters.length && found < limit; ci++) {
+      const text = state.chapters[ci].text;
+      const lower = text.toLowerCase();
+      let from = 0;
+      let perChapter = 0;
+      while (perChapter < 3 && found < limit) {
+        const idx = lower.indexOf(needle, from);
+        if (idx < 0) break;
+        const start = Math.max(0, idx - 30);
+        const end = Math.min(text.length, idx + q.length + 40);
+        const raw = text.slice(start, end).replace(/\s+/g, ' ');
+        const offset = Math.max(0, raw.toLowerCase().indexOf(needle));
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'search-result';
+        const title = document.createElement('span');
+        title.className = 'r-title';
+        title.textContent = `${ci + 1}. ${state.chapters[ci].title}`;
+        const snippet = document.createElement('span');
+        snippet.className = 'r-snippet';
+        snippet.append(document.createTextNode(raw.slice(0, offset)));
+        const mark = document.createElement('mark');
+        mark.textContent = raw.slice(offset, offset + q.length);
+        snippet.append(mark, document.createTextNode(raw.slice(offset + q.length)));
+        btn.append(title, snippet);
+        btn.addEventListener('click', () => {
+          state.chapterIndex = ci;
+          renderChapter();
+          closeDialog();
+        });
+        container.appendChild(btn);
+        found++;
+        perChapter++;
+        from = idx + Math.max(1, q.length);
+      }
+    }
+    if (!found) {
+      const p = document.createElement('p');
+      p.className = 'search-empty';
+      p.textContent = `没有找到“${q}”。`;
+      container.appendChild(p);
+    } else {
+      const info = document.createElement('p');
+      info.className = 'search-empty';
+      info.textContent = `找到 ${found} 处${found >= limit ? '（仅显示前 ' + limit + ' 处）' : ''}，点击结果可跳转。`;
+      container.prepend(info);
+    }
+  }
+
+  /* ---------- 弹层 ---------- */
+  function openDialog(title, build) {
+    els.dialog.replaceChildren();
+    const head = document.createElement('div');
+    head.className = 'dialog-head';
+    const h2 = document.createElement('h2');
+    h2.textContent = title;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'dialog-close';
+    close.setAttribute('aria-label', '关闭');
+    close.textContent = '×';
+    close.addEventListener('click', closeDialog);
+    head.append(h2, close);
+    const body = document.createElement('div');
+    body.className = 'dialog-body';
+    build(body);
+    els.dialog.append(head, body);
+    els.overlay.classList.remove('is-hidden');
+    document.body.style.overflow = 'hidden';
+  }
+  function closeDialog() {
+    els.overlay.classList.add('is-hidden');
+    els.dialog.replaceChildren();
+    document.body.style.overflow = '';
+  }
+  function tokenHint(token) {
+    if (!token) return '未保存';
+    if (token.length <= 14) return '已保存';
+    return token.slice(0, 7) + '…' + token.slice(-4);
+  }
+  function openSettings() {
+    openDialog('阅读设置', (body) => {
+      const themeGroup = document.createElement('div');
+      themeGroup.className = 'setting-group';
+      const themeTitle = document.createElement('p');
+      themeTitle.className = 'setting-title';
+      themeTitle.textContent = '主题';
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      THEMES.forEach((theme) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn' + (state.settings.theme === theme ? ' active' : '');
+        btn.textContent = THEME_NAMES[theme];
+        btn.addEventListener('click', () => {
+          state.settings.theme = theme;
+          saveSettings();
+          openSettings();
         });
         seg.appendChild(btn);
       });
-      row.appendChild(name);
-      row.appendChild(seg);
-      return row;
-    };
+      themeGroup.append(themeTitle, seg);
 
-    body.appendChild(makeSeg('字号', [
-      { label: 'A', value: 15 }, { label: 'A', value: 17 },
-      { label: 'A', value: 19 }, { label: 'A', value: 22 }
-    ], prefs.fontSize, (v) => { prefs.fontSize = v; saveState(); }));
+      const sizeGroup = document.createElement('div');
+      sizeGroup.className = 'setting-group';
+      const sizeTitle = document.createElement('p');
+      sizeTitle.className = 'setting-title';
+      sizeTitle.textContent = '字号';
+      const row = document.createElement('div');
+      row.className = 'row';
+      const sizeLabel = document.createElement('span');
+      sizeLabel.className = 'grow';
+      sizeLabel.textContent = `正文字号：${state.settings.fontSize}px`;
+      const stepper = document.createElement('div');
+      stepper.className = 'stepper';
+      const minus = document.createElement('button');
+      minus.type = 'button';
+      minus.textContent = 'A−';
+      minus.setAttribute('aria-label', '减小字号');
+      const value = document.createElement('span');
+      value.textContent = state.settings.fontSize + 'px';
+      const plus = document.createElement('button');
+      plus.type = 'button';
+      plus.textContent = 'A+';
+      plus.setAttribute('aria-label', '增大字号');
+      minus.addEventListener('click', () => {
+        state.settings.fontSize = Math.max(16, Number(state.settings.fontSize) - 1);
+        saveSettings();
+        openSettings();
+      });
+      plus.addEventListener('click', () => {
+        state.settings.fontSize = Math.min(32, Number(state.settings.fontSize) + 1);
+        saveSettings();
+        openSettings();
+      });
+      stepper.append(minus, value, plus);
+      row.append(sizeLabel, stepper);
+      sizeGroup.append(sizeTitle, row);
 
-    body.appendChild(makeSeg('行距', [
-      { label: '紧', value: 1.6 }, { label: '标准', value: 1.9 }, { label: '松', value: 2.3 }
-    ], prefs.lineHeight, (v) => { prefs.lineHeight = v; saveState(); }));
+      const lineGroup = document.createElement('div');
+      lineGroup.className = 'setting-group';
+      const lineTitle = document.createElement('p');
+      lineTitle.className = 'setting-title';
+      lineTitle.textContent = '行距';
+      const lineSeg = document.createElement('div');
+      lineSeg.className = 'seg';
+      [[1.7, '紧凑'], [1.9, '标准'], [2.15, '宽松']].forEach(([lineHeight, label]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn' + (Math.abs(Number(state.settings.lineHeight) - lineHeight) < 0.01 ? ' active' : '');
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          state.settings.lineHeight = lineHeight;
+          saveSettings();
+          openSettings();
+        });
+        lineSeg.appendChild(btn);
+      });
+      lineGroup.append(lineTitle, lineSeg);
 
-    body.appendChild(makeSeg('主题', [
-      { label: '日间', value: 'day' }, { label: '护眼', value: 'sepia' }, { label: '夜间', value: 'night' }
-    ], prefs.theme, (v) => { prefs.theme = v; saveState(); }));
+      const authGroup = document.createElement('div');
+      authGroup.className = 'setting-group';
+      const authTitle = document.createElement('p');
+      authTitle.className = 'setting-title';
+      authTitle.textContent = '当前书库';
+      const info = document.createElement('p');
+      info.className = 'token-info';
+      info.append('仓库：');
+      const repoCode = document.createElement('code');
+      repoCode.textContent = state.auth ? `${state.auth.owner}/${state.auth.repo}` : '未连接';
+      info.append(repoCode, document.createElement('br'), '只读 Token：');
+      const tokenCode = document.createElement('code');
+      tokenCode.textContent = state.auth ? tokenHint(state.auth.token) : '未保存';
+      info.append(tokenCode, document.createElement('br'), 'Token 仅保存在当前浏览器，不会写入仓库。');
+      const logoutBtn = document.createElement('button');
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'btn danger';
+      logoutBtn.textContent = '更换 Token / 书库';
+      logoutBtn.style.marginTop = '12px';
+      logoutBtn.addEventListener('click', () => {
+        closeDialog();
+        logout('');
+      });
+      authGroup.append(authTitle, info, logoutBtn);
 
-    body.appendChild(makeSeg('版心', [
-      { label: '窄', value: 'narrow' }, { label: '标准', value: 'normal' }, { label: '宽', value: 'wide' }
-    ], prefs.width, (v) => { prefs.width = v; saveState(); }));
-
-    openDialog({ title: '阅读设置', body: body });
+      body.append(themeGroup, sizeGroup, lineGroup, authGroup);
+    });
   }
 
-  /* ================= 粘贴文本 ================= */
-
-  function openPaste() {
-    const wrap = document.createElement('div');
-    const nameInput = document.createElement('input');
-    nameInput.className = 'field';
-    nameInput.placeholder = '标题（可留空）';
-    nameInput.style.marginBottom = '10px';
-    const area = document.createElement('textarea');
-    area.className = 'field';
-    area.placeholder = '把想读的文字粘贴到这里…';
-    wrap.appendChild(nameInput);
-    wrap.appendChild(area);
-
-    openDialog({
-      title: '粘贴文本',
-      body: wrap,
-      foot: [
-        { label: '取消', cls: 'btn', onClick: closeDialog },
-        {
-          label: '加入书架', cls: 'btn primary', onClick: () => {
-            const text = area.value.trim();
-            if (!text) { toast('还没粘贴内容'); return; }
-            addBook(nameInput.value.trim() || '粘贴的文本', text, '粘贴');
-            closeDialog();
-            toast('已加入书架');
-          }
-        }
-      ],
-      onOpen: () => area.focus()
-    });
+  /* ---------- 侧栏 ---------- */
+  function openShelf() {
+    els.app.classList.add('shelf-open');
+    els.scrim.classList.remove('is-hidden');
+  }
+  function closeShelf() {
+    els.app.classList.remove('shelf-open');
+    els.scrim.classList.add('is-hidden');
   }
 
-  /* ================= 事件绑定 ================= */
+  /* ---------- 错误处理 ---------- */
+  function handleError(err) {
+    const message = err && err.message ? err.message : '操作失败';
+    setStatus(message, 'error');
+    if (err instanceof ApiError && err.status === 401 && state.auth && !els.app.classList.contains('is-hidden')) {
+      toast('Token 已失效，请重新输入');
+      logout(message);
+    }
+  }
 
-  function bind() {
-    $('#importBtn').addEventListener('click', () => $('#fileInput').click());
-    $('#emptyImport').addEventListener('click', () => $('#fileInput').click());
-    $('#pasteBtn').addEventListener('click', openPaste);
-    $('#emptyPaste').addEventListener('click', openPaste);
-    $('#searchBtn').addEventListener('click', openSearch);
-    $('#settingsBtn').addEventListener('click', openSettings);
-    $('#menuBtn').addEventListener('click', () => $('#shelf').classList.toggle('open'));
-
-    $('#themeBtn').addEventListener('click', () => {
-      const order = ['day', 'sepia', 'night'];
-      const i = order.indexOf(state.prefs.theme);
-      state.prefs.theme = order[(i + 1) % order.length];
-      saveState();
-      applyPrefs();
-    });
-
-    $('#prevBtn').addEventListener('click', () => goChapter(-1));
-    $('#nextBtn').addEventListener('click', () => goChapter(1));
-    $('#tocBtn').addEventListener('click', openToc);
-
-    $('#fileInput').addEventListener('change', (e) => {
-      handleFiles(e.target.files);
-      e.target.value = '';
-    });
-
-    // 拖拽导入
-    const stage = $('#stage');
-    ['dragenter', 'dragover'].forEach((evt) => {
-      stage.addEventListener(evt, (e) => {
-        e.preventDefault();
-        $('#empty').classList.add('dragging');
-      });
-    });
-    ['dragleave', 'drop'].forEach((evt) => {
-      stage.addEventListener(evt, (e) => {
-        e.preventDefault();
-        $('#empty').classList.remove('dragging');
-      });
-    });
-    stage.addEventListener('drop', (e) => {
-      if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
-    });
-    window.addEventListener('dragover', (e) => e.preventDefault());
-    window.addEventListener('drop', (e) => {
-      e.preventDefault();
-      if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
-    });
-
-    // 弹层点击空白关闭
-    $('#overlay').addEventListener('click', (e) => {
-      if (e.target === $('#overlay')) closeDialog();
-    });
-
-    // 键盘
-    document.addEventListener('keydown', (e) => {
-      const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
-      if (e.key === 'Escape') { closeDialog(); return; }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        openSearch();
+  /* ---------- 事件绑定 ---------- */
+  function bindEvents() {
+    els.authForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const token = els.tokenInput.value.trim();
+      const owner = els.ownerInput.value.trim() || DEFAULTS.owner;
+      const repo = els.repoInput.value.trim() || DEFAULTS.repo;
+      if (!token) { authError('请输入 Token'); return; }
+      if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
+        authError('用户名和仓库名只能包含字母、数字、点、下划线和连字符');
         return;
       }
-      if (typing) return;
-      if (e.key === 'ArrowLeft') goChapter(-1);
-      if (e.key === 'ArrowRight') goChapter(1);
+      els.authSubmit.disabled = true;
+      els.authSubmit.textContent = '正在连接…';
+      els.authError.classList.add('is-hidden');
+      try {
+        await connect({ token, owner, repo, branch: '' });
+      } catch (err) {
+        removeAuth();
+        showAuth(err && err.message ? err.message : '连接失败', { owner, repo });
+      }
+    });
+    els.tokenEye.addEventListener('click', () => {
+      const show = els.tokenInput.type === 'password';
+      els.tokenInput.type = show ? 'text' : 'password';
+      els.tokenEye.textContent = show ? '隐藏' : '显示';
+    });
+    els.refreshBtn.addEventListener('click', () => loadBooks());
+    els.configBtn.addEventListener('click', openSettings);
+    els.fontBtn.addEventListener('click', openSettings);
+    els.themeBtn.addEventListener('click', cycleTheme);
+    els.searchBtn.addEventListener('click', openSearch);
+    els.prevBtn.addEventListener('click', () => goChapter(-1));
+    els.nextBtn.addEventListener('click', () => goChapter(1));
+    els.tocBtn.addEventListener('click', openToc);
+    els.menuBtn.addEventListener('click', () => {
+      if (els.app.classList.contains('shelf-open')) closeShelf(); else openShelf();
+    });
+    els.scrim.addEventListener('click', closeShelf);
+    els.pickBookBtn.addEventListener('click', () => {
+      if (window.innerWidth <= 900) openShelf();
+      els.filterInput.focus();
+    });
+    els.filterInput.addEventListener('input', () => {
+      state.filter = els.filterInput.value;
+      renderBooks();
+    });
+    els.overlay.addEventListener('click', (event) => {
+      if (event.target === els.overlay) closeDialog();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if (!els.overlay.classList.contains('is-hidden')) closeDialog();
+        else closeShelf();
+        return;
+      }
+      if (!els.overlay.classList.contains('is-hidden')) return;
+      const tag = (event.target && event.target.tagName ? event.target.tagName : '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (els.reader.classList.contains('is-hidden')) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); goChapter(-1); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); goChapter(1); }
     });
   }
 
-  /* ================= 启动 ================= */
-
-  loadState();
-  bind();
-  renderAll();
-
-  // 首次使用给一段示例文字，避免打开是空白
-  if (!state.books.length) {
-    const demo = [
-      '第一章　开始',
-      '',
-      '这是「一页」的示例文档。你可以直接在这里读，也可以点左上角的「导入文件」换成自己的 txt 或 md。',
-      '',
-      '打开一个文件后，它会记住你读到第几章，下次回来接着读。',
-      '',
-      '第二章　能做什么',
-      '',
-      '自动分章：文件名里的「第X章」「Chapter N」会被识别成章节，生成目录。',
-      '',
-      '搜索正文：按 Ctrl+F 或点右上角放大镜，输入关键词，点结果直接跳到那一段并高亮。',
-      '',
-      '阅读设置：右上角的 Aa 可以调字号、行距、主题和版心宽度；旁边那个半圆按钮一键切换日间 / 护眼 / 夜间。',
-      '',
-      '第三章　说明',
-      '',
-      '所有解析都在你的浏览器里完成，文件不会上传到任何服务器。书架数据保存在本机 localStorage，清空浏览器数据会一起清掉。'
-    ].join('\n');
-    addBook('开始阅读', demo, '示例');
-  } else {
-    renderAll();
+  function bootstrap() {
+    applySettings();
+    bindEvents();
+    if (state.auth && state.auth.token && state.auth.owner && state.auth.repo) {
+      state.auth.branch = state.auth.branch || 'main';
+      showApp();
+      setStatus('正在连接书库…', 'busy');
+      loadBooks({ fromLogin: true });
+    } else {
+      showAuth('');
+    }
   }
 
-  // 调试用：在控制台可以 window.__yiyue.openToc() 试各种弹层
-  window.__yiyue = { openToc, openSearch, openSettings, openPaste, state, renderAll };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  } else {
+    bootstrap();
+  }
 })();
