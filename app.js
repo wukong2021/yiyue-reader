@@ -30,12 +30,12 @@
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
     'overlay', 'dialog', 'toast', 'mobileTocBtn',
-    'ttsBar', 'ttsToggleBtn', 'ttsStopBtn', 'ttsTopBtn'
+    'ttsBar', 'ttsToggleBtn', 'ttsTopBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
     auth: readJson(LS_AUTH, null),
-    settings: Object.assign({ fontSize: 20, lineHeight: 1.9, theme: 'plum', voiceURI: '', ttsRate: 1 }, readJson(LS_SETTINGS, {})),
+    settings: Object.assign({ fontSize: 20, lineHeight: 1.9, theme: 'plum', voiceURI: '', voiceKey: '', ttsRate: 1 }, readJson(LS_SETTINGS, {})),
     books: [],
     book: null,
     expandedBook: null,
@@ -969,6 +969,10 @@
       });
   }
 
+  function voiceKey(voice) {
+    return [voice.name || '', voice.lang || '', voice.voiceURI || ''].join('|');
+  }
+
   function populateVoiceSelect(select) {
     if (!select) return;
     const voices = getChineseVoices();
@@ -982,18 +986,20 @@
       return;
     }
     select.disabled = false;
-    let chosen = state.settings.voiceURI || '';
-    if (!voices.some((voice) => voice.voiceURI === chosen)) {
-      chosen = (voices.find((voice) => voice.default) || voices[0]).voiceURI;
-      state.settings.voiceURI = chosen;
+    let chosenVoice = voices.find((voice) => voiceKey(voice) === state.settings.voiceKey);
+    if (!chosenVoice && state.settings.voiceURI) {
+      chosenVoice = voices.find((voice) => voice.voiceURI === state.settings.voiceURI);
     }
+    if (!chosenVoice) chosenVoice = voices.find((voice) => voice.default) || voices[0];
+    state.settings.voiceKey = voiceKey(chosenVoice);
+    state.settings.voiceURI = chosenVoice.voiceURI || '';
     for (const voice of voices) {
       const option = document.createElement('option');
-      option.value = voice.voiceURI;
+      option.value = voiceKey(voice);
       option.textContent = `${voice.name}（${voice.lang}）${voice.default ? ' · 默认' : ''}`;
       select.appendChild(option);
     }
-    select.value = chosen;
+    select.value = state.settings.voiceKey;
   }
 
   function refreshTtsVoiceSelect() {
@@ -1073,9 +1079,8 @@
 
   function updateTtsUI() {
     if (!els.ttsToggleBtn) return;
-    els.ttsToggleBtn.textContent = '▶ 播放';
-    els.ttsToggleBtn.disabled = ttsState.playing;
-    els.ttsStopBtn.disabled = !ttsState.playing;
+    els.ttsToggleBtn.textContent = ttsState.playing ? '■ 停止' : '▶ 听书';
+    els.ttsToggleBtn.classList.toggle('is-stop', ttsState.playing);
   }
 
   function ttsCancelSpeech() {
@@ -1120,7 +1125,8 @@
     }
     const utterance = new SpeechSynthesisUtterance(text);
     const voices = ttsState.voices && ttsState.voices.length ? ttsState.voices : getChineseVoices();
-    const voice = voices.find((item) => item.voiceURI === state.settings.voiceURI) ||
+    const voice = voices.find((item) => voiceKey(item) === state.settings.voiceKey) ||
+      voices.find((item) => item.voiceURI === state.settings.voiceURI) ||
       voices.find((item) => item.default) || voices[0];
     if (voice) {
       utterance.voice = voice;
@@ -1191,6 +1197,14 @@
     showFloatingControls();
     if (!ttsState.playing) ttsPlay();
     else updateTtsUI();
+  }
+
+  function ttsToggle() {
+    if (ttsState.playing) {
+      ttsStop();
+      return;
+    }
+    ttsPlay();
   }
 
   /* ---------- 阅读 ---------- */
@@ -1511,7 +1525,9 @@
       voiceSelect.id = 'ttsVoiceSelect';
       populateVoiceSelect(voiceSelect);
       voiceSelect.addEventListener('change', () => {
-        state.settings.voiceURI = voiceSelect.value;
+        state.settings.voiceKey = voiceSelect.value;
+        const selectedVoice = getChineseVoices().find((voice) => voiceKey(voice) === voiceSelect.value);
+        if (selectedVoice) state.settings.voiceURI = selectedVoice.voiceURI || '';
         saveSettings();
         if (ttsState.playing) ttsStop();
       });
@@ -1648,8 +1664,7 @@
     });
     els.mobileTocBtn.addEventListener('click', openShelf);
     els.ttsTopBtn.addEventListener('click', ttsTopAction);
-    els.ttsToggleBtn.addEventListener('click', ttsPlay);
-    els.ttsStopBtn.addEventListener('click', ttsStop);
+    els.ttsToggleBtn.addEventListener('click', ttsToggle);
     if (ttsState.supported) {
       if (typeof window.speechSynthesis.addEventListener === 'function') {
         window.speechSynthesis.addEventListener('voiceschanged', refreshTtsVoiceSelect);
