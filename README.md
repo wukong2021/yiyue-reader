@@ -2,13 +2,14 @@
 
 基于 [lx102911/yiyue-reader](https://github.com/lx102911/yiyue-reader) fork 改造的纯前端小说阅读器。直接从 GitHub 私有仓库读取 TXT / EPUB，文件不经过任何自建服务器。
 
-在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261229d>
+在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261229e>
 
 > 微信内置浏览器会缓存旧页面；如果看到旧版，请使用上面的带版本链接重新打开。
 
 ## 功能
 
 - 输入 Fine-grained Token 后连接私有仓库，按 `books/<书名>/` 分组书架
+- 阅读凭证只需输入一次，会同时保存在 localStorage、Cookie、IndexedDB 三处，尽量降低手机浏览器清缓存导致重新输入的概率
 - 点击左侧书名只展开 / 收起目录，不切换当前阅读内容
 - 目录第一项固定为 `作品大纲`；点它开始阅读
 - 章节按需加载：点哪章只下载哪章，不等待整本书
