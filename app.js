@@ -30,7 +30,7 @@
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
     'overlay', 'dialog', 'toast', 'mobileTocBtn',
-    'ttsBar', 'ttsToggleBtn', 'ttsStopBtn', 'ttsSettingsBtn'
+    'ttsBar', 'ttsToggleBtn', 'ttsStopBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
@@ -47,7 +47,8 @@
     searchSeq: 0,
     filter: '',
     requestId: 0,
-    loadingBooks: false
+    loadingBooks: false,
+    lastStageScrollTop: 0
   };
 
   /* ---------- 基础工具 ---------- */
@@ -580,10 +581,19 @@
     }
   }
 
+  function showFloatingControls() {
+    if (els.app) els.app.classList.remove('controls-hidden');
+  }
+
+  function hideFloatingControls() {
+    if (els.app) els.app.classList.add('controls-hidden');
+  }
+
   function showReader() {
     els.welcome.classList.add('is-hidden');
     els.reader.classList.remove('is-hidden');
     els.ttsBar.classList.toggle('is-hidden', !ttsState.supported);
+    showFloatingControls();
     updateTtsUI();
   }
 
@@ -938,7 +948,6 @@
   const ttsState = {
     supported: typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined',
     playing: false,
-    paused: false,
     currentIndex: 0,
     utterance: null,
     voices: []
@@ -1064,16 +1073,13 @@
 
   function updateTtsUI() {
     if (!els.ttsToggleBtn) return;
-    if (ttsState.playing && ttsState.paused) els.ttsToggleBtn.textContent = '▶ 继续';
-    else if (ttsState.playing) els.ttsToggleBtn.textContent = '⏸ 暂停';
-    else if (ttsState.currentIndex > 0) els.ttsToggleBtn.textContent = '▶ 继续';
-    else els.ttsToggleBtn.textContent = '▶ 听书';
-    els.ttsStopBtn.classList.toggle('is-hidden', !ttsState.playing);
+    els.ttsToggleBtn.textContent = '▶ 播放';
+    els.ttsToggleBtn.disabled = ttsState.playing;
+    els.ttsStopBtn.disabled = !ttsState.playing;
   }
 
   function ttsCancelSpeech() {
     ttsState.playing = false;
-    ttsState.paused = false;
     ttsState.utterance = null;
     if (ttsState.supported) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
@@ -1096,14 +1102,14 @@
     ttsState.voices = voices;
     ttsState.currentIndex = Math.max(0, Math.min(state.ttsSentences.length - 1, Number(index) || 0));
     ttsState.playing = true;
-    ttsState.paused = false;
     saveTtsPosition(ttsState.currentIndex);
+    showFloatingControls();
     updateTtsUI();
     ttsSpeakCurrent();
   }
 
   function ttsSpeakCurrent() {
-    if (!ttsState.playing || ttsState.paused) return;
+    if (!ttsState.playing) return;
     const sentences = state.ttsSentences || [];
     if (ttsState.currentIndex >= sentences.length) { ttsFinishChapter(); return; }
     const text = sentences[ttsState.currentIndex];
@@ -1131,7 +1137,7 @@
       updateTtsUI();
     };
     utterance.onend = () => {
-      if (!ttsState.playing || ttsState.paused || ttsState.utterance !== utterance) return;
+      if (!ttsState.playing || ttsState.utterance !== utterance) return;
       ttsState.currentIndex++;
       if (ttsState.currentIndex >= sentences.length) ttsFinishChapter();
       else ttsSpeakCurrent();
@@ -1140,7 +1146,6 @@
       if (ttsState.utterance !== utterance) return;
       if (event && (event.error === 'interrupted' || event.error === 'canceled')) return;
       ttsState.playing = false;
-      ttsState.paused = false;
       updateTtsUI();
       toast('语音朗读中断');
     };
@@ -1149,7 +1154,6 @@
       window.speechSynthesis.speak(utterance);
     } catch (_) {
       ttsState.playing = false;
-      ttsState.paused = false;
       updateTtsUI();
       toast('语音朗读启动失败');
     }
@@ -1172,22 +1176,10 @@
     toast('整本书读完啦');
   }
 
-  function ttsToggle() {
+  function ttsPlay() {
     if (!ttsState.supported) { toast('当前浏览器不支持语音朗读'); return; }
     if (!state.book || !state.ttsSentences.length) { toast('请先打开一个章节'); return; }
-    if (ttsState.playing) {
-      if (ttsState.paused) {
-        ttsState.paused = false;
-        updateTtsUI();
-        ttsSpeakCurrent();
-      } else {
-        ttsState.paused = true;
-        saveTtsPosition(ttsState.currentIndex);
-        try { window.speechSynthesis.cancel(); } catch (_) {}
-        updateTtsUI();
-      }
-      return;
-    }
+    if (ttsState.playing) return;
     ttsStartFrom(ttsState.currentIndex);
   }
 
@@ -1226,6 +1218,8 @@
     els.nextBtn.disabled = atEnd;
     els.tocBtn.textContent = `目录 · ${state.unitIndex + 1} / ${unitCount}`;
     els.stage.scrollTop = 0;
+    state.lastStageScrollTop = 0;
+    showFloatingControls();
     const percent = Math.round(((state.unitIndex + (state.subIndex + 1) / state.unitChapters.length) / unitCount) * 100);
     els.progressText.textContent = percent + '%';
     els.progressBar.style.width = percent + '%';
@@ -1643,9 +1637,8 @@
       if (els.app.classList.contains('shelf-open')) closeShelf(); else openShelf();
     });
     els.mobileTocBtn.addEventListener('click', openShelf);
-    els.ttsToggleBtn.addEventListener('click', ttsToggle);
+    els.ttsToggleBtn.addEventListener('click', ttsPlay);
     els.ttsStopBtn.addEventListener('click', ttsStop);
-    els.ttsSettingsBtn.addEventListener('click', openSettings);
     if (ttsState.supported) {
       if (typeof window.speechSynthesis.addEventListener === 'function') {
         window.speechSynthesis.addEventListener('voiceschanged', refreshTtsVoiceSelect);
@@ -1660,6 +1653,20 @@
       if (document.visibilityState === 'hidden' && state.book && state.ttsSentences.length) {
         saveTtsPosition(ttsState.currentIndex);
       }
+    });
+    els.stage.addEventListener('scroll', () => {
+      const top = els.stage.scrollTop;
+      const previous = state.lastStageScrollTop;
+      state.lastStageScrollTop = top;
+      if (ttsState.playing) {
+        showFloatingControls();
+        return;
+      }
+      if (top - previous > 6) hideFloatingControls();
+      else if (previous - top > 6) showFloatingControls();
+    }, { passive: true });
+    els.stage.addEventListener('click', () => {
+      if (els.app.classList.contains('controls-hidden')) showFloatingControls();
     });
     els.scrim.addEventListener('click', closeShelf);
     els.pickBookBtn.addEventListener('click', () => {
