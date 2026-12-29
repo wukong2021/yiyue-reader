@@ -2,83 +2,117 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>一页 · 文本阅读器</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="连接 GitHub 私有仓库的纯前端小说阅读器，支持 TXT 与 EPUB。">
+<title>一页 · 私有云端书架</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-theme="day">
 
-<div class="layout">
+<!-- 首次进入：输入只读 Token -->
+<section class="auth" id="authView">
+  <div class="auth-card">
+    <div class="brand auth-brand">
+      <span class="brand-mark">一</span>
+      <span class="brand-text">一页<em>私有云端书架</em></span>
+    </div>
+    <h1>输入只读 Token，开始阅读</h1>
+    <p class="auth-sub">连接你的 GitHub 私有书库。Token 只保存在当前浏览器，只会发送给 GitHub API。</p>
+    <form id="authForm" autocomplete="off">
+      <label class="field">
+        <span>Fine-grained Token（Contents: Read-only）</span>
+        <span class="secret-wrap">
+          <input class="input" id="tokenInput" type="password" spellcheck="false" autocomplete="off" placeholder="github_pat_..." required>
+          <button type="button" class="eye" id="tokenEye" aria-label="显示或隐藏 Token">显示</button>
+        </span>
+      </label>
+      <details class="advanced">
+        <summary>书库地址（一般不用改）</summary>
+        <div class="grid-2">
+          <label class="field"><span>GitHub 用户名</span><input class="input" id="ownerInput" type="text" value="wukong2021" spellcheck="false"></label>
+          <label class="field"><span>私有仓库名</span><input class="input" id="repoInput" type="text" value="my-novel" spellcheck="false"></label>
+        </div>
+      </details>
+      <p class="form-error is-hidden" id="authError"></p>
+      <button class="btn primary big" id="authSubmit" type="submit">连接书库</button>
+    </form>
+    <p class="auth-note">需要只读 Token？请向发布者索取。阅读器不会上传或修改小说文件。</p>
+  </div>
+</section>
 
-  <!-- 左侧书架 -->
+<!-- 主界面 -->
+<div class="app is-hidden" id="app">
+
+  <div class="scrim is-hidden" id="scrim"></div>
+
   <aside class="shelf" id="shelf">
     <div class="brand">
       <span class="brand-mark">一</span>
-      <span class="brand-text">一页<em>文本阅读器</em></span>
+      <span class="brand-text">一页<em>私有云端书架</em></span>
     </div>
+
+    <div class="repo-chip" id="repoChip" title="当前书库">wukong2021/my-novel</div>
 
     <div class="shelf-tools">
-      <button class="btn primary" id="importBtn">
-        <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 1v9m0-9L5 4m3-3l3 3M2 11v3h12v-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-        导入文件
-      </button>
-      <button class="btn" id="pasteBtn">粘贴文本</button>
+      <button class="btn primary" id="refreshBtn">刷新书库</button>
+      <button class="btn" id="configBtn">连接</button>
     </div>
 
-    <div class="shelf-label">书架 <span id="bookCount">0</span></div>
+    <label class="search-box">
+      <span class="search-icon">⌕</span>
+      <input id="filterInput" type="search" placeholder="筛选书名或路径" autocomplete="off">
+    </label>
+
+    <div class="shelf-label">全部小说 <span id="bookCount">0</span></div>
     <ul class="books" id="books"></ul>
-    <p class="shelf-empty" id="shelfEmpty">还没有书。<br>导入一个 txt / md 文件开始。</p>
+    <p class="shelf-empty is-hidden" id="shelfEmpty">还没有找到 TXT / EPUB 文件。</p>
+    <p class="shelf-empty is-hidden" id="shelfLoading">正在读取书库…</p>
 
     <div class="shelf-foot">
-      <span>文件仅在本机解析，不上传</span>
+      <span class="dot-live"></span>
+      <span>只读访问 · 内容来自私有仓库</span>
     </div>
   </aside>
 
-  <!-- 右侧阅读区 -->
   <main class="main">
     <header class="topbar">
-      <button class="icon" id="menuBtn" aria-label="书架">
-        <svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-      </button>
+      <button class="icon menu-btn" id="menuBtn" aria-label="打开书架">☰</button>
       <div class="crumb">
         <span id="crumbBook">未选择</span>
-        <span class="sep">·</span>
+        <span class="sep">/</span>
         <span id="crumbChapter">—</span>
       </div>
       <div class="top-actions">
-        <button class="icon" id="searchBtn" title="搜索全文（Ctrl+F）">
-          <svg viewBox="0 0 16 16" width="16" height="16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-        </button>
-        <button class="icon" id="themeBtn" title="切换主题">◐</button>
-        <button class="icon wide" id="settingsBtn" title="阅读设置">Aa</button>
+        <button class="icon" id="searchBtn" title="搜索全文" aria-label="搜索全文">⌕</button>
+        <button class="icon" id="themeBtn" title="切换主题" aria-label="切换主题">◐</button>
+        <button class="icon wide" id="fontBtn" title="阅读设置" aria-label="阅读设置">Aa</button>
       </div>
     </header>
 
-    <!-- 空状态：拖拽区 -->
     <section class="stage" id="stage">
-      <div class="empty" id="empty">
-        <div class="empty-art">
-          <span class="page"></span><span class="page"></span><span class="page"></span>
-        </div>
-        <h1>把文字放进来，<br>就是一本可以读的书。</h1>
-        <p>支持 <code>.txt</code> <code>.md</code>，也可以直接粘贴。文件只在本机浏览器里解析。</p>
-        <div class="empty-actions">
-          <button class="btn primary" id="emptyImport">选择文件</button>
-          <button class="btn" id="emptyPaste">粘贴文字</button>
-        </div>
-        <small>或者把文件拖到这个窗口里</small>
+      <div class="welcome" id="welcome">
+        <div class="welcome-art"><span></span><span></span><span></span></div>
+        <h1 id="welcomeTitle">从左侧选一本小说，<br>开始在任意浏览器阅读。</h1>
+        <p id="welcomeText">书库来自 GitHub 私有仓库。选择 TXT 或 EPUB 即可，首次加载后会自动解析章节。</p>
+        <button class="btn primary" id="pickBookBtn">打开书架</button>
       </div>
 
-      <!-- 阅读正文 -->
       <article class="reader is-hidden" id="reader">
-        <div class="meta"><span id="metaSource">本机文件</span><span class="dot"></span><span id="metaChars">0 字</span><span class="dot"></span><span id="metaTime">约 1 分钟</span></div>
+        <div class="meta">
+          <span id="metaSource">GitHub 私有仓库</span>
+          <span class="dot"></span>
+          <span id="metaChars">0 字</span>
+          <span class="dot"></span>
+          <span id="metaTime">约 1 分钟</span>
+        </div>
         <h1 id="chapterTitle"></h1>
         <div class="rule"></div>
         <div class="prose" id="prose"></div>
         <nav class="pager">
-          <button class="btn ghost" id="prevBtn">← 上一章</button>
+          <button class="btn ghost" id="prevBtn" type="button">← 上一章</button>
           <button class="btn ghost" id="tocBtn" type="button">目录 · 1 / 1</button>
-          <button class="btn ghost" id="nextBtn">下一章 →</button>
+          <button class="btn ghost" id="nextBtn" type="button">下一章 →</button>
         </nav>
       </article>
     </section>
@@ -94,14 +128,14 @@
   </main>
 </div>
 
-<!-- 弹层容器：搜索 / 设置 / 粘贴 共用 -->
-<div class="overlay is-hidden" id="overlay">
+<!-- 弹层：目录 / 搜索 / 设置共用 -->
+<div class="overlay is-hidden" id="overlay" role="dialog" aria-modal="true">
   <div class="dialog" id="dialog"></div>
 </div>
 
-<div class="toast" id="toast"></div>
-<input type="file" id="fileInput" accept=".txt,.md,.markdown,text/plain" multiple hidden>
+<div class="toast" id="toast" role="status"></div>
 
+<script src="fflate.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
