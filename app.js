@@ -26,10 +26,14 @@
     { id: 'weird', name: '说法奇怪' },
     { id: 'contradict', name: '前后矛盾' },
     { id: 'repeat', name: '重复啰嗦' },
-    { id: 'weak', name: '力度不够' }
+    { id: 'weak', name: '力度不够' },
+    { id: 'settled', name: '改法已定' }
   ];
   const ANNOTATION_LABEL_MAP = {};
   ANNOTATION_LABELS.forEach((label) => { ANNOTATION_LABEL_MAP[label.id] = label; });
+  const FEEDBACK_OWNER = 'wukong2021';
+  const FEEDBACK_REPO = 'my-novel-feedback';
+  const READERS_FILE = 'readers.json';
 
   const $ = (id) => document.getElementById(id);
   const els = {};
@@ -56,7 +60,7 @@
     subIndex: 0,
     unitChapters: [],
     ttsSentences: [],
-    annotationStore: readJson(LS_ANNOTATIONS, { version: 1, files: {} }),
+    annotationStore: normalizeAnnotationStore(readJson(LS_ANNOTATIONS, null)),
     searchSeq: 0,
     filter: '',
     requestId: 0,
@@ -77,7 +81,7 @@
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* 忽略隐私模式写入失败 */ }
   }
   function isValidAuth(auth) {
-    return !!(auth && auth.token && auth.owner && auth.repo && auth.feedbackToken);
+    return !!(auth && auth.token && auth.owner && auth.repo && auth.feedbackToken && auth.readerId);
   }
   function writeAuthCookie(auth) {
     try {
@@ -400,6 +404,67 @@
     return res.json();
   }
 
+  async function sha256Hex(text) {
+    if (!(window.crypto && window.crypto.subtle && window.crypto.subtle.digest)) {
+      throw new ApiError(0, '当前浏览器不支持凭证校验，请更换系统浏览器再试');
+    }
+    const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
+    return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function base64ToUtf8(value) {
+    const binary = atob(String(value || '').replace(/\s+/g, ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function normalizeRegistry(raw) {
+    const readers = raw && typeof raw.readers === 'object' && raw.readers ? raw.readers : {};
+    return { version: 1, readers };
+  }
+
+  async function fetchReadersRegistry(feedbackToken) {
+    let res;
+    try {
+      res = await fetch(`${API}/repos/${FEEDBACK_OWNER}/${FEEDBACK_REPO}/contents/${READERS_FILE}?ref=main`, {
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': 'Bearer ' + feedbackToken,
+          'X-GitHub-Api-Version': '2022-11-28'
+        },
+        cache: 'no-store'
+      });
+    } catch (_) {
+      throw new ApiError(0, '网络连接失败，请检查网络后重试');
+    }
+    if (res.status === 404) return { version: 1, readers: {} };
+    if (!res.ok) throw new ApiError(res.status, '无法读取读者配对信息');
+    const data = await res.json();
+    try {
+      return normalizeRegistry(JSON.parse(base64ToUtf8(data.content)));
+    } catch (_) {
+      throw new ApiError(500, '读者配对信息损坏，请联系送书人');
+    }
+  }
+
+  async function verifyPairing(readToken, feedbackToken) {
+    const [readTokenHash, feedbackTokenHash] = await Promise.all([sha256Hex(readToken), sha256Hex(feedbackToken)]);
+    const readerId = readTokenHash.slice(0, 12);
+    const registry = await fetchReadersRegistry(feedbackToken);
+    const record = registry.readers[readerId];
+    if (!record) {
+      return { ok: false, readerId, message: '这两枚凭证不是同一套，请使用发给你的那一对凭证。' };
+    }
+    if (record.disabled) {
+      return { ok: false, readerId, message: '这组凭证已停用，请联系送书人。' };
+    }
+    if (record.readTokenHash !== readTokenHash || record.feedbackTokenHash !== feedbackTokenHash) {
+      return { ok: false, readerId, message: '这两枚凭证不是同一套，请使用发给你的那一对凭证。' };
+    }
+    return { ok: true, readerId };
+  }
+
   /* ---------- 书库 ---------- */
   function showShelfEmpty(empty, loading) {
     els.shelfEmpty.classList.toggle('is-hidden', !empty);
@@ -610,6 +675,7 @@
       els.metaSource.textContent = 'GitHub 私有仓库';
       showReader();
       renderCurrent(false);
+      loadAnnotationsForUnit(book, unit);
       renderBooks();
       closeShelf();
       setStatus('加载完成', '');
@@ -999,13 +1065,16 @@
     try { localStorage.setItem(LS_FEEDBACK, token); } catch (_) {}
   }
 
+  function normalizeAnnotationStore(raw) {
+    if (raw && raw.version === 2 && raw.files && typeof raw.files === 'object') {
+      return { version: 2, files: raw.files };
+    }
+    // 旧版（没有读者维度）的本地圈注缓存按约定直接丢弃
+    return { version: 2, files: {} };
+  }
+
   function getAnnotationStore() {
-    if (!state.annotationStore || typeof state.annotationStore !== 'object') {
-      state.annotationStore = { version: 1, files: {} };
-    }
-    if (!state.annotationStore.files || typeof state.annotationStore.files !== 'object') {
-      state.annotationStore.files = {};
-    }
+    state.annotationStore = normalizeAnnotationStore(state.annotationStore);
     return state.annotationStore;
   }
 
@@ -1015,8 +1084,8 @@
 
   function annotationFileKey() {
     const unit = state.units[state.unitIndex];
-    if (!state.book || !unit) return '';
-    return [state.book.title, unit.file.path].join('|');
+    if (!state.book || !unit || !state.auth || !state.auth.readerId) return '';
+    return [state.auth.readerId, state.book.title, unit.file.path].join('|');
   }
 
   function getAnnotationEntry(create = false) {
@@ -1027,6 +1096,7 @@
     if (!entry && create) {
       const unit = state.units[state.unitIndex];
       entry = {
+        readerId: state.auth.readerId,
         book: state.book.title,
         chapterFile: unit.file.name,
         chapterPath: unit.file.path,
@@ -1042,8 +1112,9 @@
   function applyAnnotationClasses() {
     if (!els.prose) return;
     els.prose.querySelectorAll('.annotation-tag').forEach((node) => node.remove());
+    const labelClasses = ANNOTATION_LABELS.map((label) => 'label-' + label.id);
     els.prose.querySelectorAll('.tts-sentence').forEach((span) => {
-      span.classList.remove('annotated', 'label-hard', 'label-weird', 'label-contradict', 'label-repeat', 'label-weak');
+      span.classList.remove('annotated', ...labelClasses);
     });
     const entry = getAnnotationEntry(false);
     if (!entry || !Array.isArray(entry.annotations)) return;
@@ -1227,7 +1298,9 @@
       hash = Math.imul(hash, 16777619);
     }
     const suffix = (hash >>> 0).toString(36);
-    return `annotations/${safePathSegment(entry.book)}/${safePathSegment(base)}-${suffix}.json`;
+    const readerId = entry.readerId || (state.auth && state.auth.readerId) || '';
+    if (!readerId) return '';
+    return `annotations/${safePathSegment(readerId)}/${safePathSegment(entry.book)}/${safePathSegment(base)}-${suffix}.json`;
   }
 
   function toBase64Utf8(text) {
@@ -1257,6 +1330,7 @@
 
   async function flushAnnotations(options = {}) {
     if (!getFeedbackToken()) return;
+    if (!state.auth || !state.auth.readerId) return;
     if (annotationSyncing) {
       annotationNeedsFlush = true;
       return;
@@ -1264,10 +1338,12 @@
     annotationSyncing = true;
     annotationNeedsFlush = false;
     const store = getAnnotationStore();
-    const entries = Object.values(store.files).filter((entry) => entry && entry.dirty);
+    const entries = Object.values(store.files).filter((entry) =>
+      entry && entry.dirty && entry.readerId === state.auth.readerId);
     for (const entry of entries) {
       try {
         const path = feedbackPathForEntry(entry);
+        if (!path) continue;
         const encoded = path.split('/').map(encodeURIComponent).join('/');
         const getRes = await feedbackApi('/contents/' + encoded + '?ref=main', { keepalive: options.keepalive });
         let sha = null;
@@ -1289,7 +1365,8 @@
           }
         } else {
           const payload = {
-            version: 1,
+            version: 2,
+            readerId: entry.readerId,
             book: entry.book,
             chapterFile: entry.chapterFile,
             chapterPath: entry.chapterPath,
@@ -1322,6 +1399,75 @@
     if (annotationNeedsFlush) {
       annotationNeedsFlush = false;
       flushAnnotations(options);
+    }
+  }
+
+  function mergeAnnotationLists(a, b) {
+    const map = {};
+    const add = (item) => {
+      if (!item) return;
+      const key = String(item.subIndex) + '|' + String(item.sentenceIndex);
+      const current = map[key];
+      if (!current) { map[key] = item; return; }
+      const ta = Date.parse(current.updatedAt || current.markedAt || '') || 0;
+      const tb = Date.parse(item.updatedAt || item.markedAt || '') || 0;
+      if (tb >= ta) map[key] = item;
+    };
+    (a || []).forEach(add);
+    (b || []).forEach(add);
+    return Object.keys(map).map((key) => map[key]).sort((x, y) =>
+      (Number(x.subIndex) - Number(y.subIndex)) || (Number(x.sentenceIndex) - Number(y.sentenceIndex)));
+  }
+
+  const annotationHydrating = new Set();
+
+  async function loadAnnotationsForUnit(book, unit) {
+    if (!getFeedbackToken() || !state.auth || !state.auth.readerId) return;
+    if (!book || !unit || !unit.file) return;
+    const key = [state.auth.readerId, book.title, unit.file.path].join('|');
+    if (annotationHydrating.has(key)) return;
+    annotationHydrating.add(key);
+    try {
+      const probe = {
+        readerId: state.auth.readerId,
+        book: book.title,
+        chapterFile: unit.file.name,
+        chapterPath: unit.file.path
+      };
+      const path = feedbackPathForEntry(probe);
+      if (!path) return;
+      const encoded = path.split('/').map(encodeURIComponent).join('/');
+      const res = await feedbackApi('/contents/' + encoded + '?ref=main');
+      if (res.status === 404) return;
+      if (!res.ok) return;
+      const data = await res.json();
+      let payload = null;
+      try { payload = JSON.parse(base64ToUtf8(data.content)); } catch (_) { payload = null; }
+      if (!payload || !Array.isArray(payload.annotations)) return;
+      const store = getAnnotationStore();
+      const current = store.files[key];
+      if (current && current.dirty) {
+        current.annotations = mergeAnnotationLists(payload.annotations, current.annotations);
+        current.dirty = true;
+        current.updatedAt = new Date().toISOString();
+      } else {
+        store.files[key] = {
+          readerId: state.auth.readerId,
+          book: book.title,
+          chapterFile: unit.file.name,
+          chapterPath: unit.file.path,
+          annotations: payload.annotations,
+          updatedAt: payload.updatedAt || new Date().toISOString(),
+          dirty: false,
+          lastSyncedAt: new Date().toISOString()
+        };
+      }
+      saveAnnotationStore();
+      if (state.book === book) applyAnnotationClasses();
+    } catch (_) {
+      // 云端暂时读不到时保留本地状态，不阻塞阅读
+    } finally {
+      annotationHydrating.delete(key);
     }
   }
 
@@ -1942,7 +2088,7 @@
       annotationTitle.textContent = '圈注';
       const annotationNote = document.createElement('p');
       annotationNote.className = 'token-info';
-      annotationNote.textContent = '长按句子选择标签圈注；点当前标签可取消。换章时会同步给送书人。';
+      annotationNote.textContent = '长按句子选择标签圈注，必须选一个标签；点当前标签可取消。换章时会同步给送书人。';
       const annotationStatus = document.createElement('p');
       annotationStatus.className = 'token-info';
       annotationStatus.textContent = getFeedbackToken() ? '圈注同步：已就绪' : '圈注同步：尚未配置';
@@ -2043,8 +2189,25 @@
           : '反馈凭证无效或已过期，请联系送书人。');
         return;
       }
+      let pairing;
       try {
-        await connect({ token, owner, repo, branch: '', feedbackToken });
+        pairing = await verifyPairing(token, feedbackToken);
+      } catch (err) {
+        els.authSubmit.disabled = false;
+        els.authSubmit.textContent = '进入书房';
+        authError(err instanceof ApiError && err.status === 0
+          ? '暂时连不上书库，请检查网络后再试。'
+          : '暂时无法校验凭证，请稍后再试。');
+        return;
+      }
+      if (!pairing.ok) {
+        els.authSubmit.disabled = false;
+        els.authSubmit.textContent = '进入书房';
+        authError(pairing.message);
+        return;
+      }
+      try {
+        await connect({ token, owner, repo, branch: '', feedbackToken, readerId: pairing.readerId });
       } catch (err) {
         removeAuth();
         showAuth(authFriendlyMessage(err));
@@ -2145,10 +2308,43 @@
   }
 
   async function bootstrap() {
+    try {
+      const rawAnnotations = localStorage.getItem(LS_ANNOTATIONS);
+      let parsedAnnotations = null;
+      try { parsedAnnotations = rawAnnotations ? JSON.parse(rawAnnotations) : null; } catch (_) {}
+      if (!parsedAnnotations || parsedAnnotations.version !== 2) {
+        writeJson(LS_ANNOTATIONS, { version: 2, files: {} });
+      }
+    } catch (_) {}
     applySettings();
     bindEvents();
     const auth = await loadAuth();
     if (isValidAuth(auth)) {
+      let pairing = null;
+      try {
+        pairing = await verifyPairing(auth.token, auth.feedbackToken);
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          clearAuthStorage();
+          state.auth = null;
+          showAuth('凭证无效或已过期，请联系送书人。');
+          return;
+        }
+        // 网络暂时不可用时沿用已保存的登录，避免离线阅读被锁住
+        pairing = { ok: true, readerId: auth.readerId };
+      }
+      if (!pairing.ok) {
+        clearAuthStorage();
+        state.auth = null;
+        showAuth(pairing.message);
+        return;
+      }
+      if (pairing.readerId !== auth.readerId) {
+        clearAuthStorage();
+        state.auth = null;
+        showAuth('这两枚凭证不是同一套，请使用发给你的那一对凭证。');
+        return;
+      }
       state.auth = auth;
       state.auth.branch = auth.branch || 'main';
       setFeedbackToken(auth.feedbackToken);
