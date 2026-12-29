@@ -320,6 +320,7 @@ body[data-theme="night"] .danger{color:#ef9a8c}
   z-index:30;display:flex;align-items:center;gap:2px;
   background:var(--card);border:1px solid var(--line);border-radius:999px;
   padding:4px;box-shadow:0 10px 26px rgba(40,20,25,.16);
+  transition:opacity .2s,transform .2s;
 }
 .tts-bar.is-hidden{display:none!important}
 .tts-main{
@@ -327,6 +328,7 @@ body[data-theme="night"] .danger{color:#ef9a8c}
   padding:8px 13px;font-size:12.5px;font-weight:600;white-space:nowrap;
 }
 .tts-main:hover{filter:brightness(1.06)}
+.tts-main:disabled,.tts-side:disabled{opacity:.42;cursor:default;filter:none}
 .tts-side{
   border:0;border-radius:999px;background:transparent;color:var(--muted);
   padding:8px 10px;font-size:12px;white-space:nowrap;
@@ -339,9 +341,12 @@ body[data-theme="night"] .danger{color:#ef9a8c}
   background:var(--accent);color:var(--accent-ink);padding:11px 16px;
   font-size:13px;font-weight:600;letter-spacing:.08em;
   box-shadow:0 10px 26px rgba(40,20,25,.24);
+  transition:opacity .2s,transform .2s;
 }
 .mobile-toc-btn::before{content:'☰';font-size:13px;line-height:1}
 .app.shelf-open .mobile-toc-btn{opacity:0;pointer-events:none}
+.app.controls-hidden .tts-bar,
+.app.controls-hidden .mobile-toc-btn{opacity:0;pointer-events:none;transform:translateY(10px)}
 
 /* ---------- 响应式 ---------- */
 @media (max-width:900px){
