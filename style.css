@@ -126,7 +126,6 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 }
 .icon:hover{background:var(--shelf);border-color:var(--line)}
 .icon.wide{width:42px;font-size:14px;font-weight:600}
-.tts-top-btn{font-size:12px;letter-spacing:.02em}
 
 /* ---------- 主布局 ---------- */
 .app{display:flex;height:100vh;height:100dvh;overflow:hidden}
