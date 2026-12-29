@@ -10,6 +10,10 @@
   const LS_PROGRESS = 'yncloud.progress.v1';
   const LS_SETTINGS = 'yncloud.settings.v1';
   const LS_TTS_POS = 'yncloud.tts.pos.v1';
+  const AUTH_COOKIE = 'yncloud_auth';
+  const AUTH_DB = 'meijian-reader-auth-v1';
+  const AUTH_STORE = 'auth';
+  const AUTH_KEY = 'reader';
   const DEFAULTS = { owner: 'wukong2021', repo: 'my-novel' };
   const BOOK_EXT = ['.txt', '.epub'];
   const THEMES = ['plum', 'day', 'sepia', 'night'];
@@ -57,6 +61,112 @@
   }
   function writeJson(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* 忽略隐私模式写入失败 */ }
+  }
+  function isValidAuth(auth) {
+    return !!(auth && auth.token && auth.owner && auth.repo);
+  }
+  function writeAuthCookie(auth) {
+    try {
+      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${AUTH_COOKIE}=${encodeURIComponent(JSON.stringify(auth))}; Max-Age=31536000; Path=/; SameSite=Lax${secure}`;
+    } catch (_) {}
+  }
+  function readAuthCookie() {
+    try {
+      const parts = document.cookie ? document.cookie.split('; ') : [];
+      for (const part of parts) {
+        if (!part.startsWith(AUTH_COOKIE + '=')) continue;
+        const raw = part.slice(AUTH_COOKIE.length + 1);
+        const auth = JSON.parse(decodeURIComponent(raw));
+        if (isValidAuth(auth)) return auth;
+      }
+    } catch (_) {}
+    return null;
+  }
+  function clearAuthCookie() {
+    try {
+      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${AUTH_COOKIE}=; Max-Age=0; Path=/; SameSite=Lax${secure}`;
+    } catch (_) {}
+  }
+  function openAuthDb() {
+    if (!('indexedDB' in window)) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(AUTH_DB, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(AUTH_STORE)) db.createObjectStore(AUTH_STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+  async function readAuthFromIdb() {
+    const db = await openAuthDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(AUTH_STORE, 'readonly');
+        const req = tx.objectStore(AUTH_STORE).get(AUTH_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+  async function writeAuthToIdb(auth) {
+    const db = await openAuthDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(AUTH_STORE, 'readwrite');
+        tx.objectStore(AUTH_STORE).put(auth, AUTH_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+  async function clearAuthFromIdb() {
+    const db = await openAuthDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(AUTH_STORE, 'readwrite');
+        tx.objectStore(AUTH_STORE).delete(AUTH_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch (_) {
+        resolve();
+      }
+    });
+  }
+  async function saveAuth(auth) {
+    writeJson(LS_AUTH, auth);
+    writeAuthCookie(auth);
+    await writeAuthToIdb(auth);
+  }
+  async function loadAuth() {
+    const local = readJson(LS_AUTH, null);
+    if (isValidAuth(local)) return local;
+    const cookie = readAuthCookie();
+    if (isValidAuth(cookie)) return cookie;
+    const idb = await readAuthFromIdb();
+    return isValidAuth(idb) ? idb : null;
+  }
+  function clearAuthStorage() {
+    try { localStorage.removeItem(LS_AUTH); } catch (_) {}
+    clearAuthCookie();
+    clearAuthFromIdb();
   }
   function encodePath(path) {
     return path.split('/').map(encodeURIComponent).join('/');
@@ -197,7 +307,7 @@
   }
   function removeAuth() {
     ttsStop();
-    try { localStorage.removeItem(LS_AUTH); } catch (_) {}
+    clearAuthStorage();
     state.auth = null;
     state.books = [];
     state.book = null;
@@ -221,7 +331,7 @@
     const repo = await ghJsonWithAuth(auth, repoPath);
     auth.branch = repo.default_branch || 'main';
     state.auth = auth;
-    writeJson(LS_AUTH, auth);
+    await saveAuth(auth);
     showApp();
     applySettings();
     setStatus('正在连接书库…', 'busy');
@@ -1578,15 +1688,19 @@
     });
   }
 
-  function bootstrap() {
+  async function bootstrap() {
     applySettings();
     bindEvents();
-    if (state.auth && state.auth.token && state.auth.owner && state.auth.repo) {
-      state.auth.branch = state.auth.branch || 'main';
+    const auth = await loadAuth();
+    if (isValidAuth(auth)) {
+      state.auth = auth;
+      state.auth.branch = auth.branch || 'main';
+      saveAuth(state.auth).catch(() => {});
       showApp();
       setStatus('正在连接书库…', 'busy');
       loadBooks({ fromLogin: true });
     } else {
+      state.auth = null;
       showAuth('');
     }
   }
