@@ -157,6 +157,15 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 }
 .book-btn:hover{background:color-mix(in srgb,var(--card) 55%,transparent)}
 .book-btn.active{background:var(--card);box-shadow:0 2px 10px rgba(50,40,20,.08)}
+.book-shell{display:flex;align-items:flex-start;gap:2px}
+.book-shell .book-btn{flex:1;min-width:0}
+.book-order-btn{
+  flex:none;margin:10px 8px 0 0;padding:2px 7px;border:1px solid var(--line);
+  border-radius:999px;background:transparent;color:var(--muted);
+  font-size:10px;line-height:1.5;white-space:nowrap;cursor:pointer;
+}
+.book-order-btn:hover{color:var(--ink);background:color-mix(in srgb,var(--card) 62%,transparent)}
+.book-order-btn[data-order="desc"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
 .book-row{display:flex;align-items:center;gap:8px;width:100%}
 .book-row .book-name{flex:1;min-width:0}
 .book-chevron{flex:none;font-size:15px;line-height:1;color:var(--muted);padding:0 2px}
