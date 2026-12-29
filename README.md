@@ -2,13 +2,15 @@
 
 基于 [lx102911/yiyue-reader](https://github.com/lx102911/yiyue-reader) fork 改造的纯前端小说阅读器。直接从 GitHub 私有仓库读取 TXT / EPUB，文件不经过任何自建服务器。
 
-在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261229k>
+在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261230a>
 
 > 微信内置浏览器会缓存旧页面；如果看到旧版，请使用上面的带版本链接重新打开。
 
 ## 功能
 
 - 输入阅读凭证和反馈凭证后连接私有书库，按 `books/<书名>/` 分组书架
+- 每位读者一套独立凭证；匿名读者 ID 取阅读凭证的 SHA-256 哈希前 12 位，链接里不放姓名
+- 登录时校验阅读凭证与反馈凭证是否属于回执页登记过的同一对，不配对会被拒绝
 - 两个凭证只需输入一次，会同时保存在 localStorage、Cookie、IndexedDB，尽量降低手机浏览器清缓存导致重新输入的概率
 - 点击左侧书名只展开 / 收起目录，不切换当前阅读内容
 - 目录第一项固定为 `作品大纲`；点它开始阅读
@@ -20,8 +22,9 @@
 - 字号、行距、淡梅 / 日间 / 护眼 / 夜间主题
 - 手机端固定顶部“书名 / 当前章节”栏，右下角常驻“目录”按钮
 - 阅读区禁止选择、复制、剪切、拖拽和长按菜单
-- 长按句子选择合适的标签才算圈注；点当前标签或句尾标签可直接取消；圈注先保存在本地，切换章节时批量同步到私有反馈仓库 `my-novel-feedback`
-- 独立的私有圈注回执页 `feedback.html`，需反馈查看凭证
+- 长按句子从 6 个标签（读着费劲 / 说法奇怪 / 前后矛盾 / 重复啰嗦 / 力度不够 / 改法已定）中选一个才算圈注；点当前标签或句尾标签可直接取消；圈注先保存在本地，切换章节时批量同步到私有反馈仓库 `my-novel-feedback`
+- 圈注本地缓存与云端文件都按匿名读者 ID 分开；每章固定一个文件，重复上传只覆盖
+- 独立的私有圈注回执页 `feedback.html`，需回执查看凭证；可按读者查看、改备注、登记新读者、迁移旧读者的圈注
 - 浏览器系统语音听书：逐句朗读、当前句高亮、可选系统中文声音、语速调节、单按钮听书 / 停止、停止记住位置、再点继续、自动下一章
 - 手动向下阅读时底部悬浮按钮自动隐藏，向上滚动或点击正文重新显示
 - 响应式布局，手机与鸿蒙浏览器可直接阅读
@@ -48,6 +51,21 @@ my-novel/
 
 两个凭证都只保存在当前浏览器。
 
+读者需要先在回执页登记自己的两枚凭证，才能登录阅读器。
+
+## 反馈仓库结构
+
+```text
+my-novel-feedback/
+  readers.json
+  annotations/
+    <匿名读者ID>/
+      <书名>/
+        <章节文件名>-<短哈希>.json
+```
+
+`readers.json` 只保存匿名读者 ID、阅读凭证哈希、反馈凭证哈希、备注名和停用状态，不保存原始凭证。
+
 ## Token 权限
 
 阅读凭证：在 GitHub 创建 Fine-grained personal access token：
@@ -64,9 +82,15 @@ my-novel/
 
 两个凭证都只会发送给 `api.github.com`，不会写入页面或任何第三方服务。
 
+回执查看凭证：只给发布者自己的 Fine-grained personal access token：
+
+- Repository access：Only select repositories → `my-novel-feedback`
+- Repository permissions：`Contents: Read and write`（回执页的登记、改备注、迁移需要写权限）
+- 只用于打开 `feedback.html`，不要发给读者
+
 ## 发布小说
 
-发布者使用 DSH 技能 `publish-reader`，把本地 `novel/exports/<渠道>/<书名>/` 下的 TXT / EPUB 推送到私有仓库 `my-novel`，再把在线地址、阅读凭证和反馈凭证发给读者。
+发布者使用 DSH 技能 `publish-reader`，把本地 `novel/exports/<渠道>/<书名>/` 下的 TXT / EPUB 推送到私有仓库 `my-novel`，在回执页登记每位读者的两枚凭证，再把在线地址和该读者的阅读凭证、反馈凭证发给读者。
 
 ## 说明
 
