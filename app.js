@@ -30,7 +30,7 @@
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
     'overlay', 'dialog', 'toast', 'mobileTocBtn',
-    'ttsBar', 'ttsToggleBtn', 'ttsTopBtn'
+    'ttsBar', 'ttsToggleBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
@@ -1189,16 +1189,6 @@
     ttsStartFrom(ttsState.currentIndex);
   }
 
-  function ttsTopAction() {
-    if (!ttsState.supported) {
-      toast('当前浏览器不支持语音朗读，请用系统浏览器打开');
-      return;
-    }
-    showFloatingControls();
-    if (!ttsState.playing) ttsPlay();
-    else updateTtsUI();
-  }
-
   function ttsToggle() {
     if (ttsState.playing) {
       ttsStop();
@@ -1663,7 +1653,6 @@
       if (els.app.classList.contains('shelf-open')) closeShelf(); else openShelf();
     });
     els.mobileTocBtn.addEventListener('click', openShelf);
-    els.ttsTopBtn.addEventListener('click', ttsTopAction);
     els.ttsToggleBtn.addEventListener('click', ttsToggle);
     if (ttsState.supported) {
       if (typeof window.speechSynthesis.addEventListener === 'function') {
