@@ -2,14 +2,14 @@
 
 基于 [lx102911/yiyue-reader](https://github.com/lx102911/yiyue-reader) fork 改造的纯前端小说阅读器。直接从 GitHub 私有仓库读取 TXT / EPUB，文件不经过任何自建服务器。
 
-在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261229j>
+在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261229k>
 
 > 微信内置浏览器会缓存旧页面；如果看到旧版，请使用上面的带版本链接重新打开。
 
 ## 功能
 
-- 输入 Fine-grained Token 后连接私有仓库，按 `books/<书名>/` 分组书架
-- 阅读凭证只需输入一次，会同时保存在 localStorage、Cookie、IndexedDB 三处，尽量降低手机浏览器清缓存导致重新输入的概率
+- 输入阅读凭证和反馈凭证后连接私有书库，按 `books/<书名>/` 分组书架
+- 两个凭证只需输入一次，会同时保存在 localStorage、Cookie、IndexedDB，尽量降低手机浏览器清缓存导致重新输入的概率
 - 点击左侧书名只展开 / 收起目录，不切换当前阅读内容
 - 目录第一项固定为 `作品大纲`；点它开始阅读
 - 章节按需加载：点哪章只下载哪章，不等待整本书
@@ -20,7 +20,7 @@
 - 字号、行距、淡梅 / 日间 / 护眼 / 夜间主题
 - 手机端固定顶部“书名 / 当前章节”栏，右下角常驻“目录”按钮
 - 阅读区禁止选择、复制、剪切、拖拽和长按菜单
-- 长按句子可圈出 / 取消圈出；圈注先保存在本地，切换章节时批量同步到私有反馈仓库 `my-novel-feedback`
+- 长按句子选择合适的标签才算圈注；点当前标签或句尾标签可直接取消；圈注先保存在本地，切换章节时批量同步到私有反馈仓库 `my-novel-feedback`
 - 独立的私有圈注回执页 `feedback.html`，需反馈查看凭证
 - 浏览器系统语音听书：逐句朗读、当前句高亮、可选系统中文声音、语速调节、单按钮听书 / 停止、停止记住位置、再点继续、自动下一章
 - 手动向下阅读时底部悬浮按钮自动隐藏，向上滚动或点击正文重新显示
@@ -43,24 +43,30 @@ my-novel/
 ## 读者使用
 
 1. 打开在线地址。
-2. 首次进入输入发布者提供的只读 Token。
+2. 首次进入输入发布者提供的阅读凭证和反馈凭证。
 3. 点击左侧书名展开目录，点击 `作品大纲` 开始阅读，或直接选择章节。
 
-Token 只保存在当前浏览器。
+两个凭证都只保存在当前浏览器。
 
 ## Token 权限
 
-在 GitHub 创建 Fine-grained personal access token：
+阅读凭证：在 GitHub 创建 Fine-grained personal access token：
 
 - Repository access：Only select repositories → `my-novel`
 - Repository permissions：仅 `Contents: Read-only`
 - 不勾选任何写权限或账号权限
 
-阅读器只会把 Token 发送给 `api.github.com`，不会写入页面、仓库或任何第三方服务。
+反馈凭证：单独创建 Fine-grained personal access token：
+
+- Repository access：Only select repositories → `my-novel-feedback`
+- Repository permissions：`Contents: Read and write`
+- 只用于同步圈注，不接触小说仓库
+
+两个凭证都只会发送给 `api.github.com`，不会写入页面或任何第三方服务。
 
 ## 发布小说
 
-发布者使用 DSH 技能 `publish-reader`，把本地 `novel/exports/<渠道>/<书名>/` 下的 TXT / EPUB 推送到私有仓库 `my-novel`，再把在线地址与只读 Token 发给读者。
+发布者使用 DSH 技能 `publish-reader`，把本地 `novel/exports/<渠道>/<书名>/` 下的 TXT / EPUB 推送到私有仓库 `my-novel`，再把在线地址、阅读凭证和反馈凭证发给读者。
 
 ## 说明
 
