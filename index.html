@@ -62,12 +62,12 @@
 
     <label class="search-box">
       <span class="search-icon">⌕</span>
-      <input id="filterInput" type="search" placeholder="筛选书名或路径" autocomplete="off">
+      <input id="filterInput" type="search" placeholder="筛选书名或文件名" autocomplete="off">
     </label>
 
     <div class="shelf-label">全部小说 <span id="bookCount">0</span></div>
     <ul class="books" id="books"></ul>
-    <p class="shelf-empty is-hidden" id="shelfEmpty">还没有找到 TXT / EPUB 文件。</p>
+    <p class="shelf-empty is-hidden" id="shelfEmpty">还没有找到可阅读的小说。</p>
     <p class="shelf-empty is-hidden" id="shelfLoading">正在读取书库…</p>
 
     <div class="shelf-foot">
@@ -95,7 +95,7 @@
       <div class="welcome" id="welcome">
         <div class="welcome-art"><span></span><span></span><span></span></div>
         <h1 id="welcomeTitle">从左侧选一本小说，<br>开始在任意浏览器阅读。</h1>
-        <p id="welcomeText">书库来自 GitHub 私有仓库。选择 TXT 或 EPUB 即可，首次加载后会自动解析章节。</p>
+        <p id="welcomeText">书库来自 GitHub 私有仓库。点开一本书会默认打开作品大纲，章节按顺序跨文件连续阅读。</p>
         <button class="btn primary" id="pickBookBtn">打开书架</button>
       </div>
 
