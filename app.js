@@ -30,7 +30,7 @@
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
     'overlay', 'dialog', 'toast', 'mobileTocBtn',
-    'ttsBar', 'ttsToggleBtn', 'ttsStopBtn'
+    'ttsBar', 'ttsToggleBtn', 'ttsStopBtn', 'ttsTopBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
@@ -1183,6 +1183,16 @@
     ttsStartFrom(ttsState.currentIndex);
   }
 
+  function ttsTopAction() {
+    if (!ttsState.supported) {
+      toast('当前浏览器不支持语音朗读，请用系统浏览器打开');
+      return;
+    }
+    showFloatingControls();
+    if (!ttsState.playing) ttsPlay();
+    else updateTtsUI();
+  }
+
   /* ---------- 阅读 ---------- */
   function renderCurrent(save = true) {
     if (!state.book || !state.unitChapters.length) return;
@@ -1637,6 +1647,7 @@
       if (els.app.classList.contains('shelf-open')) closeShelf(); else openShelf();
     });
     els.mobileTocBtn.addEventListener('click', openShelf);
+    els.ttsTopBtn.addEventListener('click', ttsTopAction);
     els.ttsToggleBtn.addEventListener('click', ttsPlay);
     els.ttsStopBtn.addEventListener('click', ttsStop);
     if (ttsState.supported) {
@@ -1667,6 +1678,15 @@
     }, { passive: true });
     els.stage.addEventListener('click', () => {
       if (els.app.classList.contains('controls-hidden')) showFloatingControls();
+    });
+    ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart'].forEach((eventName) => {
+      els.reader.addEventListener(eventName, (event) => event.preventDefault());
+    });
+    document.addEventListener('selectionchange', () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed) return;
+      const anchor = selection.anchorNode;
+      if (anchor && els.reader.contains(anchor)) selection.removeAllRanges();
     });
     els.scrim.addEventListener('click', closeShelf);
     els.pickBookBtn.addEventListener('click', () => {
