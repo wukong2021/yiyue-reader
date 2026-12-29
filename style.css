@@ -126,6 +126,7 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 }
 .icon:hover{background:var(--shelf);border-color:var(--line)}
 .icon.wide{width:42px;font-size:14px;font-weight:600}
+.tts-top-btn{font-size:12px;letter-spacing:.02em}
 
 /* ---------- 主布局 ---------- */
 .app{display:flex;height:100vh;height:100dvh;overflow:hidden}
@@ -215,7 +216,11 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 .welcome h1{font-size:clamp(22px,3.4vw,32px);line-height:1.5;letter-spacing:.03em;margin:0 0 16px}
 .welcome p{font-size:14px;line-height:1.9;color:var(--muted);margin:0 auto 24px;max-width:460px}
 
-.reader{max-width:760px;margin:0 auto;padding-bottom:20px}
+.reader{
+  max-width:760px;margin:0 auto;padding-bottom:20px;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+}
+.reader .prose{-webkit-user-select:none;user-select:none}
 .meta{display:flex;align-items:center;flex-wrap:wrap;gap:9px;font-size:11px;color:var(--muted);letter-spacing:.06em}
 .meta .dot{width:3px;height:3px;border-radius:50%;background:var(--muted);opacity:.55}
 .reader h1{
