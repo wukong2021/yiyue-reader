@@ -68,6 +68,12 @@
   .note { margin: 16px 0 0; padding: 12px 14px; border-left: 3px solid #d5a044; background: var(--highlight); border-radius: 0 10px 10px 0; }
   .note + .note { margin-top: 10px; }
   .note-text { font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .note-label { display: inline-block; margin-bottom: 8px; padding: 2px 9px; border-radius: 999px; border: 1px solid currentColor; font-size: 12px; font-weight: 600; }
+  .note-label.label-hard { color: #b36b12; }
+  .note-label.label-weird { color: #7a4da8; }
+  .note-label.label-contradict { color: #b23e3b; }
+  .note-label.label-repeat { color: #3f6fa8; }
+  .note-label.label-weak { color: #3f8a60; }
   .note-meta { margin-top: 7px; font-size: 11px; color: var(--muted); }
   .empty { text-align: center; color: var(--muted); font-size: 14px; line-height: 2; padding: 30px 10px; }
   .back { display: inline-block; margin-top: 22px; color: var(--muted); font-size: 12px; text-decoration: none; }
@@ -108,7 +114,7 @@
       <div class="error hidden" id="loadError"></div>
     </div>
     <div id="list"></div>
-    <a class="back" href="./?v=20261229j">← 返回阅读器</a>
+    <a class="back" href="./?v=20261229k">← 返回阅读器</a>
   </section>
 </div>
 <script>
@@ -208,6 +214,12 @@
       (file.annotations || []).forEach(function (note) {
         var block = document.createElement('div');
         block.className = 'note';
+        if (note.label) {
+          var label = document.createElement('span');
+          label.className = 'note-label' + (note.labelId ? ' label-' + note.labelId : '');
+          label.textContent = note.label;
+          block.appendChild(label);
+        }
         var text = document.createElement('div');
         text.className = 'note-text';
         text.textContent = note.text || '';
