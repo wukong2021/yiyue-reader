@@ -10,8 +10,7 @@
   const LS_PROGRESS = 'yncloud.progress.v1';
   const LS_SETTINGS = 'yncloud.settings.v1';
   const DEFAULTS = { owner: 'wukong2021', repo: 'my-novel' };
-  const TEXT_EXT = ['.txt', '.md', '.markdown'];
-  const BOOK_EXT = ['.txt', '.md', '.markdown', '.epub'];
+  const BOOK_EXT = ['.txt', '.epub'];
   const THEMES = ['day', 'sepia', 'night'];
   const THEME_NAMES = { day: '日间', sepia: '护眼', night: '夜间' };
 
@@ -553,7 +552,7 @@
       const doc = parseHtml(html);
       const body = doc.body || doc.querySelector('body') || doc.documentElement;
       if (!body) continue;
-      const text = htmlToText(body);
+      let text = htmlToText(body);
       if (text.replace(/\s+/g, '').length < 20) continue;
       let title = '';
       const h = body.querySelector('h1,h2,h3,h4');
@@ -563,6 +562,10 @@
         if (t) title = (t.textContent || '').replace(/\s+/g, ' ').trim();
       }
       title = title.slice(0, 90) || `第 ${chapters.length + 1} 章`;
+      if (text.startsWith(title)) {
+        const rest = text.slice(title.length).replace(/^\s+/, '');
+        if (rest) text = rest;
+      }
       chapters.push({ title, text });
     }
     if (!chapters.length) throw new Error('EPUB 中没有可读取的正文');
