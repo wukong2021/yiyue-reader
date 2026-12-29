@@ -10,6 +10,9 @@
   const LS_PROGRESS = 'yncloud.progress.v1';
   const LS_SETTINGS = 'yncloud.settings.v1';
   const LS_TTS_POS = 'yncloud.tts.pos.v1';
+  const LS_FEEDBACK = 'yncloud.feedback.v1';
+  const LS_ANNOTATIONS = 'yncloud.annotations.v1';
+  const LS_ANNOTATION_NOTICE = 'yncloud.annotation.notice.v1';
   const AUTH_COOKIE = 'yncloud_auth';
   const AUTH_DB = 'meijian-reader-auth-v1';
   const AUTH_STORE = 'auth';
@@ -44,6 +47,7 @@
     subIndex: 0,
     unitChapters: [],
     ttsSentences: [],
+    annotationStore: readJson(LS_ANNOTATIONS, { version: 1, files: {} }),
     searchSeq: 0,
     filter: '',
     requestId: 0,
@@ -546,6 +550,7 @@
   async function openBookUnit(title, unitIndex, options = {}) {
     const book = state.books.find((b) => b.title === title);
     if (!book) return;
+    flushAnnotations();
     ttsStop();
     if (state.book !== book || !state.units.length) {
       state.book = book;
@@ -944,6 +949,277 @@
       .trim();
   }
 
+  /* ---------- 圈注与反馈 ---------- */
+  let suppressSentenceClickUntil = 0;
+  let annotationSyncing = false;
+  let annotationNeedsFlush = false;
+
+  function getFeedbackToken() {
+    try { return localStorage.getItem(LS_FEEDBACK) || ''; } catch (_) { return ''; }
+  }
+
+  function setFeedbackToken(token) {
+    try { localStorage.setItem(LS_FEEDBACK, token); } catch (_) {}
+  }
+
+  function consumeFeedbackHash() {
+    try {
+      const params = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+      const token = params.get('feedback');
+      if (token && /^github_pat_/.test(token)) {
+        setFeedbackToken(token);
+        try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function getAnnotationStore() {
+    if (!state.annotationStore || typeof state.annotationStore !== 'object') {
+      state.annotationStore = { version: 1, files: {} };
+    }
+    if (!state.annotationStore.files || typeof state.annotationStore.files !== 'object') {
+      state.annotationStore.files = {};
+    }
+    return state.annotationStore;
+  }
+
+  function saveAnnotationStore() {
+    writeJson(LS_ANNOTATIONS, getAnnotationStore());
+  }
+
+  function annotationFileKey() {
+    const unit = state.units[state.unitIndex];
+    if (!state.book || !unit) return '';
+    return [state.book.title, unit.file.path].join('|');
+  }
+
+  function getAnnotationEntry(create = false) {
+    const key = annotationFileKey();
+    if (!key) return null;
+    const store = getAnnotationStore();
+    let entry = store.files[key];
+    if (!entry && create) {
+      const unit = state.units[state.unitIndex];
+      entry = {
+        book: state.book.title,
+        chapterFile: unit.file.name,
+        chapterPath: unit.file.path,
+        annotations: [],
+        updatedAt: new Date().toISOString(),
+        dirty: true
+      };
+      store.files[key] = entry;
+    }
+    return entry || null;
+  }
+
+  function applyAnnotationClasses() {
+    if (!els.prose) return;
+    const entry = getAnnotationEntry(false);
+    const marked = new Set();
+    if (entry && Array.isArray(entry.annotations)) {
+      for (const item of entry.annotations) {
+        if (item.subIndex === state.subIndex) marked.add(Number(item.sentenceIndex));
+      }
+    }
+    els.prose.querySelectorAll('.tts-sentence').forEach((span) => {
+      span.classList.toggle('annotated', marked.has(Number(span.dataset.ttsIndex)));
+    });
+  }
+
+  function toggleAnnotation(span, sentenceIndex) {
+    if (!state.book || !state.units.length) return;
+    const entry = getAnnotationEntry(true);
+    if (!entry) return;
+    if (!Array.isArray(entry.annotations)) entry.annotations = [];
+    const existingIndex = entry.annotations.findIndex((item) =>
+      item.subIndex === state.subIndex && Number(item.sentenceIndex) === Number(sentenceIndex));
+    const chapter = state.unitChapters[state.subIndex];
+    let marked;
+    if (existingIndex >= 0) {
+      entry.annotations.splice(existingIndex, 1);
+      span.classList.remove('annotated');
+      marked = false;
+    } else {
+      entry.annotations.push({
+        subIndex: state.subIndex,
+        sentenceIndex: Number(sentenceIndex),
+        text: span.textContent || '',
+        chapterTitle: chapter ? chapter.title : '',
+        markedAt: new Date().toISOString()
+      });
+      span.classList.add('annotated');
+      marked = true;
+    }
+    entry.updatedAt = new Date().toISOString();
+    entry.dirty = true;
+    saveAnnotationStore();
+    let firstNotice = false;
+    try {
+      firstNotice = !localStorage.getItem(LS_ANNOTATION_NOTICE);
+      if (firstNotice) localStorage.setItem(LS_ANNOTATION_NOTICE, '1');
+    } catch (_) {}
+    if (marked && firstNotice) toast('已圈注，换章时会同步给送书人');
+    else toast(marked ? '已圈注' : '已取消圈注');
+    if (navigator.vibrate) {
+      try { navigator.vibrate(15); } catch (_) {}
+    }
+  }
+
+  function attachLongPress(span) {
+    let timer = null;
+    let startX = 0;
+    let startY = 0;
+    let longPressed = false;
+    const cancel = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+    };
+    span.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      startX = event.clientX;
+      startY = event.clientY;
+      longPressed = false;
+      cancel();
+      timer = setTimeout(() => {
+        timer = null;
+        longPressed = true;
+        suppressSentenceClickUntil = Date.now() + 500;
+        toggleAnnotation(span, Number(span.dataset.ttsIndex));
+      }, 550);
+    });
+    span.addEventListener('pointermove', (event) => {
+      if (!timer) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (dx * dx + dy * dy > 100) cancel();
+    });
+    const finish = () => {
+      cancel();
+      if (longPressed) {
+        suppressSentenceClickUntil = Date.now() + 400;
+        longPressed = false;
+      }
+    };
+    span.addEventListener('pointerup', finish);
+    span.addEventListener('pointercancel', () => { cancel(); longPressed = false; });
+    span.addEventListener('pointerleave', () => { cancel(); longPressed = false; });
+  }
+
+  function safePathSegment(value) {
+    return String(value || 'untitled')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/^\.+/, '')
+      .replace(/[. ]+$/g, '')
+      .trim() || 'untitled';
+  }
+
+  function feedbackPathForEntry(entry) {
+    const base = String(entry.chapterFile || 'chapter').replace(/\.[^.]+$/, '');
+    let hash = 2166136261;
+    const source = String(entry.chapterPath || base);
+    for (let i = 0; i < source.length; i++) {
+      hash ^= source.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const suffix = (hash >>> 0).toString(36);
+    return `annotations/${safePathSegment(entry.book)}/${safePathSegment(base)}-${suffix}.json`;
+  }
+
+  function toBase64Utf8(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+
+  async function feedbackApi(path, options = {}) {
+    const token = getFeedbackToken();
+    if (!token) throw new Error('missing feedback token');
+    const headers = {
+      'Authorization': 'Bearer ' + token,
+      'Accept': options.accept || 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'
+    };
+    if (options.body) headers['Content-Type'] = 'application/json';
+    return fetch('https://api.github.com/repos/wukong2021/my-novel-feedback' + path, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+      keepalive: Boolean(options.keepalive)
+    });
+  }
+
+  async function flushAnnotations(options = {}) {
+    if (!getFeedbackToken()) return;
+    if (annotationSyncing) {
+      annotationNeedsFlush = true;
+      return;
+    }
+    annotationSyncing = true;
+    annotationNeedsFlush = false;
+    const store = getAnnotationStore();
+    const entries = Object.values(store.files).filter((entry) => entry && entry.dirty);
+    for (const entry of entries) {
+      try {
+        const path = feedbackPathForEntry(entry);
+        const encoded = path.split('/').map(encodeURIComponent).join('/');
+        const getRes = await feedbackApi('/contents/' + encoded + '?ref=main', { keepalive: options.keepalive });
+        let sha = null;
+        if (getRes.status === 200) {
+          const data = await getRes.json();
+          sha = data.sha;
+        } else if (getRes.status !== 404) {
+          throw new Error('feedback read failed ' + getRes.status);
+        }
+        const annotations = Array.isArray(entry.annotations) ? entry.annotations : [];
+        if (annotations.length === 0) {
+          if (sha) {
+            const delRes = await feedbackApi('/contents/' + encoded, {
+              method: 'DELETE',
+              body: { message: 'annotation: clear ' + entry.book + ' / ' + entry.chapterFile, sha, branch: 'main' },
+              keepalive: options.keepalive
+            });
+            if (!delRes.ok) throw new Error('feedback delete failed ' + delRes.status);
+          }
+        } else {
+          const payload = {
+            version: 1,
+            book: entry.book,
+            chapterFile: entry.chapterFile,
+            chapterPath: entry.chapterPath,
+            annotations: annotations.map((item) => ({
+              subIndex: item.subIndex,
+              sentenceIndex: item.sentenceIndex,
+              text: item.text,
+              chapterTitle: item.chapterTitle || '',
+              markedAt: item.markedAt
+            })),
+            updatedAt: entry.updatedAt
+          };
+          const body = {
+            message: 'annotation: ' + entry.book + ' / ' + entry.chapterFile,
+            content: toBase64Utf8(JSON.stringify(payload, null, 2)),
+            branch: 'main'
+          };
+          if (sha) body.sha = sha;
+          const putRes = await feedbackApi('/contents/' + encoded, { method: 'PUT', body, keepalive: options.keepalive });
+          if (!putRes.ok) throw new Error('feedback write failed ' + putRes.status);
+        }
+        entry.dirty = false;
+        entry.lastSyncedAt = new Date().toISOString();
+        saveAnnotationStore();
+      } catch (_) {}
+    }
+    annotationSyncing = false;
+    if (annotationNeedsFlush) {
+      annotationNeedsFlush = false;
+      flushAnnotations(options);
+    }
+  }
+
   /* ---------- 语音朗读（浏览器系统语音） ---------- */
   const ttsState = {
     supported: typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined',
@@ -1215,7 +1491,11 @@
         span.className = 'tts-sentence';
         span.textContent = sentence;
         span.dataset.ttsIndex = String(sentenceList.length);
-        span.addEventListener('click', () => ttsStartFrom(Number(span.dataset.ttsIndex)));
+        span.addEventListener('click', () => {
+          if (Date.now() < suppressSentenceClickUntil) return;
+          ttsStartFrom(Number(span.dataset.ttsIndex));
+        });
+        attachLongPress(span);
         p.appendChild(span);
         sentenceList.push(sentence);
       }
@@ -1224,6 +1504,7 @@
     state.ttsSentences = sentenceList;
     ttsState.currentIndex = Math.max(0, Math.min(sentenceList.length - 1, loadTtsPosition()));
     els.prose.replaceChildren(fragment);
+    applyAnnotationClasses();
     els.crumbChapter.textContent = chapter.title;
     const unitCount = state.units.length;
     const atStart = state.unitIndex === 0 && state.subIndex === 0;
@@ -1252,6 +1533,7 @@
   }
   function goChapter(delta) {
     if (!state.book || !state.units.length || !state.unitChapters.length) return;
+    flushAnnotations();
     ttsStop();
     if (delta > 0) {
       if (state.subIndex < state.unitChapters.length - 1) {
@@ -1546,6 +1828,19 @@
       ttsNote.textContent = '使用设备自带的中文语音，逐句朗读并高亮当前句。';
       ttsGroup.append(ttsTitle, voiceLabel, rateLabel, ttsNote);
 
+      const annotationGroup = document.createElement('div');
+      annotationGroup.className = 'setting-group';
+      const annotationTitle = document.createElement('p');
+      annotationTitle.className = 'setting-title';
+      annotationTitle.textContent = '圈注';
+      const annotationNote = document.createElement('p');
+      annotationNote.className = 'token-info';
+      annotationNote.textContent = '长按句子可圈注，再长按取消。换章时会同步给送书人。';
+      const annotationStatus = document.createElement('p');
+      annotationStatus.className = 'token-info';
+      annotationStatus.textContent = getFeedbackToken() ? '圈注同步：已就绪' : '圈注同步：尚未配置';
+      annotationGroup.append(annotationTitle, annotationNote, annotationStatus);
+
       const authGroup = document.createElement('div');
       authGroup.className = 'setting-group';
       const authTitle = document.createElement('p');
@@ -1584,7 +1879,7 @@
       actionRow.append(clearCacheBtn, logoutBtn);
       authGroup.append(authTitle, info, actionRow);
 
-      body.append(themeGroup, sizeGroup, lineGroup, ttsGroup, authGroup);
+      body.append(themeGroup, sizeGroup, lineGroup, ttsGroup, annotationGroup, authGroup);
     });
   }
 
@@ -1663,10 +1958,12 @@
     }
     window.addEventListener('beforeunload', () => {
       if (state.book && state.ttsSentences.length) saveTtsPosition(ttsState.currentIndex);
+      flushAnnotations({ keepalive: true });
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden' && state.book && state.ttsSentences.length) {
         saveTtsPosition(ttsState.currentIndex);
+        flushAnnotations({ keepalive: true });
       }
     });
     els.stage.addEventListener('scroll', () => {
@@ -1720,8 +2017,10 @@
   }
 
   async function bootstrap() {
+    const feedbackProvisioned = consumeFeedbackHash();
     applySettings();
     bindEvents();
+    if (feedbackProvisioned) setTimeout(() => toast('圈注反馈已启用'), 700);
     const auth = await loadAuth();
     if (isValidAuth(auth)) {
       state.auth = auth;
