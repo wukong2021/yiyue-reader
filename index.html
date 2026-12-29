@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="梅笺，给丽梅的私人书房。连接 GitHub 私有仓库的纯前端小说阅读器，支持 TXT 与 EPUB。">
+<meta name="description" content="梅笺，给丽梅的私人书房。">
 <title>梅笺 · 给丽梅的私人书房</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23a85d70'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%23fff' font-family='serif'%3E%E6%A2%85%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css?v=20261229">
 </head>
 <body data-theme="day">
 
-<!-- 首次进入：输入只读 Token -->
+<!-- 首次进入：输入阅读凭证 -->
 <section class="auth" id="authView">
   <div class="auth-card">
     <div class="brand auth-brand">
@@ -19,27 +19,18 @@
       <span class="brand-text">梅笺<em>给丽梅的私人书房</em></span>
     </div>
     <h1>欢迎来到丽梅的书房</h1>
-    <p class="auth-sub">输入只读 Token，打开专属书架。Token 只保存在当前浏览器，只会发送给 GitHub API。</p>
     <p class="auth-dedication">这一页，为你而留。</p>
     <form id="authForm" autocomplete="off">
       <label class="field">
-        <span>Fine-grained Token（Contents: Read-only）</span>
+        <span>阅读凭证</span>
         <span class="secret-wrap">
-          <input class="input" id="tokenInput" type="password" spellcheck="false" autocomplete="off" placeholder="github_pat_..." required>
-          <button type="button" class="eye" id="tokenEye" aria-label="显示或隐藏 Token">显示</button>
+          <input class="input" id="tokenInput" type="password" spellcheck="false" autocomplete="off" placeholder="输入发布者给你的阅读凭证" required>
+          <button type="button" class="eye" id="tokenEye" aria-label="显示或隐藏阅读凭证">显示</button>
         </span>
       </label>
-      <details class="advanced">
-        <summary>书库地址（一般不用改）</summary>
-        <div class="grid-2">
-          <label class="field"><span>GitHub 用户名</span><input class="input" id="ownerInput" type="text" value="wukong2021" spellcheck="false"></label>
-          <label class="field"><span>私有仓库名</span><input class="input" id="repoInput" type="text" value="my-novel" spellcheck="false"></label>
-        </div>
-      </details>
       <p class="form-error is-hidden" id="authError"></p>
-      <button class="btn primary big" id="authSubmit" type="submit">打开书房</button>
+      <button class="btn primary big" id="authSubmit" type="submit">进入书房</button>
     </form>
-    <p class="auth-note">需要只读 Token？请向发布者索取。阅读器不会上传或修改小说文件。</p>
   </div>
 </section>
 
