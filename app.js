@@ -9,6 +9,7 @@
   const LS_AUTH = 'yncloud.auth.v1';
   const LS_PROGRESS = 'yncloud.progress.v1';
   const LS_SETTINGS = 'yncloud.settings.v1';
+  const LS_TTS_POS = 'yncloud.tts.pos.v1';
   const DEFAULTS = { owner: 'wukong2021', repo: 'my-novel' };
   const BOOK_EXT = ['.txt', '.epub'];
   const THEMES = ['plum', 'day', 'sepia', 'night'];
@@ -926,24 +927,54 @@
     }
   }
 
+  function ttsPositionKey() {
+    if (!state.book) return '';
+    const unit = state.units[state.unitIndex];
+    return [state.book.title, unit ? unit.file.path : '', state.subIndex].join('|');
+  }
+
+  function loadTtsPosition() {
+    const key = ttsPositionKey();
+    if (!key) return 0;
+    const map = readJson(LS_TTS_POS, {});
+    const value = map && Number.isFinite(Number(map[key])) ? Number(map[key]) : 0;
+    return Math.max(0, value);
+  }
+
+  function saveTtsPosition(index = ttsState.currentIndex) {
+    const key = ttsPositionKey();
+    if (!key) return;
+    const max = Math.max(0, (state.ttsSentences || []).length - 1);
+    const value = Math.max(0, Math.min(max, Number(index) || 0));
+    const map = readJson(LS_TTS_POS, {});
+    const next = map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+    next[key] = value;
+    writeJson(LS_TTS_POS, next);
+  }
+
   function updateTtsUI() {
     if (!els.ttsToggleBtn) return;
     if (ttsState.playing && ttsState.paused) els.ttsToggleBtn.textContent = '▶ 继续';
     else if (ttsState.playing) els.ttsToggleBtn.textContent = '⏸ 暂停';
+    else if (ttsState.currentIndex > 0) els.ttsToggleBtn.textContent = '▶ 继续';
     else els.ttsToggleBtn.textContent = '▶ 听书';
     els.ttsStopBtn.classList.toggle('is-hidden', !ttsState.playing);
   }
 
-  function ttsStop() {
+  function ttsCancelSpeech() {
     ttsState.playing = false;
     ttsState.paused = false;
-    ttsState.currentIndex = 0;
     ttsState.utterance = null;
     if (ttsState.supported) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
-    clearTtsHighlight();
     updateTtsUI();
+  }
+
+  function ttsStop() {
+    saveTtsPosition(ttsState.currentIndex);
+    ttsCancelSpeech();
+    clearTtsHighlight();
   }
 
   function ttsStartFrom(index = 0) {
@@ -956,6 +987,7 @@
     ttsState.currentIndex = Math.max(0, Math.min(state.ttsSentences.length - 1, Number(index) || 0));
     ttsState.playing = true;
     ttsState.paused = false;
+    saveTtsPosition(ttsState.currentIndex);
     updateTtsUI();
     ttsSpeakCurrent();
   }
@@ -983,17 +1015,19 @@
     utterance.rate = Number(state.settings.ttsRate) || 1;
     utterance.pitch = 1;
     utterance.onstart = () => {
-      if (!ttsState.playing) return;
+      if (!ttsState.playing || ttsState.utterance !== utterance) return;
       highlightSentence(ttsState.currentIndex);
+      saveTtsPosition(ttsState.currentIndex);
       updateTtsUI();
     };
     utterance.onend = () => {
-      if (!ttsState.playing || ttsState.paused) return;
+      if (!ttsState.playing || ttsState.paused || ttsState.utterance !== utterance) return;
       ttsState.currentIndex++;
       if (ttsState.currentIndex >= sentences.length) ttsFinishChapter();
       else ttsSpeakCurrent();
     };
     utterance.onerror = (event) => {
+      if (ttsState.utterance !== utterance) return;
       if (event && (event.error === 'interrupted' || event.error === 'canceled')) return;
       ttsState.playing = false;
       ttsState.paused = false;
@@ -1012,7 +1046,7 @@
   }
 
   function ttsFinishChapter() {
-    if (!state.book) { ttsStop(); return; }
+    if (!state.book) { ttsCancelSpeech(); return; }
     if (state.subIndex < state.unitChapters.length - 1) {
       state.subIndex++;
       renderCurrent(false);
@@ -1023,6 +1057,7 @@
       openBookUnit(state.book.title, state.unitIndex + 1, { subIndex: 0, autoPlay: true, showError: true });
       return;
     }
+    ttsState.currentIndex = 0;
     ttsStop();
     toast('整本书读完啦');
   }
@@ -1032,22 +1067,24 @@
     if (!state.book || !state.ttsSentences.length) { toast('请先打开一个章节'); return; }
     if (ttsState.playing) {
       if (ttsState.paused) {
-        try { window.speechSynthesis.resume(); } catch (_) {}
         ttsState.paused = false;
+        updateTtsUI();
+        ttsSpeakCurrent();
       } else {
-        try { window.speechSynthesis.pause(); } catch (_) {}
         ttsState.paused = true;
+        saveTtsPosition(ttsState.currentIndex);
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+        updateTtsUI();
       }
-      updateTtsUI();
       return;
     }
-    ttsStartFrom(0);
+    ttsStartFrom(ttsState.currentIndex);
   }
 
   /* ---------- 阅读 ---------- */
   function renderCurrent(save = true) {
     if (!state.book || !state.unitChapters.length) return;
-    ttsStop();
+    ttsCancelSpeech();
     state.subIndex = Math.max(0, Math.min(state.unitChapters.length - 1, state.subIndex));
     const chapter = state.unitChapters[state.subIndex];
     els.chapterTitle.textContent = chapter.title;
@@ -1069,6 +1106,7 @@
       if (p.childNodes.length) fragment.appendChild(p);
     }
     state.ttsSentences = sentenceList;
+    ttsState.currentIndex = Math.max(0, Math.min(sentenceList.length - 1, loadTtsPosition()));
     els.prose.replaceChildren(fragment);
     els.crumbChapter.textContent = chapter.title;
     const unitCount = state.units.length;
@@ -1084,6 +1122,7 @@
     els.metaChars.textContent = `${chapter.text.length.toLocaleString()} 字`;
     els.metaTime.textContent = `约 ${Math.max(1, Math.ceil(chapter.text.length / 400))} 分钟`;
     if (save) saveProgress();
+    updateTtsUI();
     prefetchAdjacent();
   }
   function loadProgress() {
@@ -1095,6 +1134,7 @@
   }
   function goChapter(delta) {
     if (!state.book || !state.units.length || !state.unitChapters.length) return;
+    ttsStop();
     if (delta > 0) {
       if (state.subIndex < state.unitChapters.length - 1) {
         state.subIndex++;
@@ -1503,6 +1543,14 @@
         window.speechSynthesis.onvoiceschanged = refreshTtsVoiceSelect;
       }
     }
+    window.addEventListener('beforeunload', () => {
+      if (state.book && state.ttsSentences.length) saveTtsPosition(ttsState.currentIndex);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && state.book && state.ttsSentences.length) {
+        saveTtsPosition(ttsState.currentIndex);
+      }
+    });
     els.scrim.addEventListener('click', closeShelf);
     els.pickBookBtn.addEventListener('click', () => {
       if (window.innerWidth <= 900) openShelf();
