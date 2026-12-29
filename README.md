@@ -1,71 +1,40 @@
-# 一页 · 文本阅读器
+# 一页 · 私有云端书架
 
-**在线版：<https://lx102911.github.io/yiyue-reader/>**
+基于 [lx102911/yiyue-reader](https://github.com/lx102911/yiyue-reader) fork 改造的纯前端小说阅读器，直接从 GitHub 私有仓库读取 TXT / EPUB，文件不经过任何自建服务器。
 
-一个纯前端的网页文本阅读器。双击 `index.html` 就能用，不需要服务器、不需要安装、不联网。
-
-![界面预览](docs/preview.png)
+在线使用：<https://wukong2021.github.io/yiyue-reader/>
 
 ## 功能
 
-| 能力 | 说明 |
-| --- | --- |
-| 导入文件 | 点击「导入文件」或直接把 `.txt` / `.md` 拖进窗口；支持一次选多个 |
-| 粘贴文字 | 没文件也行，把文字粘进对话框就成了一本书 |
-| 自动分章 | 识别「第X章」「Chapter N」「序章 / 前言 / 后记」「Markdown 标题」，自动切成章节 |
-| 章节目录 | 底部「目录 · 1 / 3」按钮打开全书目录，点一下跳转 |
-| 全文搜索 | `Ctrl+F` 或放大镜，列出所有命中片段，点结果跳到对应章节并高亮 |
-| 阅读进度 | 记住每本书读到第几章，下次打开接着读 |
-| 阅读设置 | 字号 4 档、行距 3 档、版心 3 档 |
-| 主题 | 日间 / 护眼（米黄）/ 夜间，右上角一键轮换 |
-| 编码兼容 | 导入时先按 UTF-8 严格解码，失败则依次尝试 GB18030、Big5、Shift-JIS，GBK 老文件不会乱码 |
-| 键盘 | `←` `→` 翻章，`Ctrl/Cmd+F` 搜索，`Esc` 关闭弹层 |
-| 响应式 | 窄屏下书架变成抽屉，手机也能读 |
+- 输入 Fine-grained Token 后连接私有仓库，列出仓库内全部 TXT / EPUB（支持子目录）
+- 纯前端解析 TXT（UTF-8 / GB18030 / Big5 / Shift-JIS）与 EPUB（浏览器内解压，零后端）
+- 自动识别章节、目录跳转、上一章 / 下一章、全文搜索
+- 字号、行距、日间 / 护眼 / 夜间主题
+- 记住最近阅读的书和章节（localStorage）
+- 响应式布局，手机与鸿蒙浏览器可直接阅读
 
-## 怎么打开
+## 读者使用
 
-直接双击 `index.html`，浏览器打开即可。
+1. 打开在线地址。
+2. 首次进入输入发布者提供的只读 Token。
+3. 选择一本小说即可阅读。Token 只保存在当前浏览器。
 
-如果浏览器对本地文件限制较严（个别版本会拦截 `localStorage`），在本目录起一个静态服务器更稳：
+## Token 权限
 
-```bash
-python3 -m http.server 8000
-# 然后访问 http://localhost:8000
-```
+在 GitHub 创建 Fine-grained personal access token：
 
-## 部署到 GitHub Pages（可选）
+- Repository access：Only select repositories → `my-novel`
+- Repository permissions：仅 `Contents: Read-only`
+- 不勾选任何写权限或账号权限
 
-把这三个文件推到 GitHub 仓库后：
+阅读器只会把 Token 发送给 `api.github.com`，不会写入页面、仓库或任何第三方服务。
 
-1. 仓库 → Settings → Pages
-2. Source 选 `Deploy from a branch`，分支选 `main`，目录选 `/ (root)`
-3. 等一分钟，访问 `https://<用户名>.github.io/<仓库名>/`
+## 发布小说
 
-这样作业就能直接交一个网址，别人点开就能验证。
+发布者使用 DSH 技能 `publish-reader`，把 `novel/exports/` 下的 TXT / EPUB 推送到私有仓库 `my-novel`，再把在线地址与只读 Token 发给读者。
 
-## 实现要点
+## 说明
 
-- **零依赖**：没有框架、没有构建步骤，`index.html` + `style.css` + `app.js` 三个文件。
-- **文件不出本机**：用 `FileReader` 读成 `ArrayBuffer`，在浏览器里解码，不上传任何服务器。
-- **编码探测**：`TextDecoder` 以 `fatal: true` 逐种尝试，抛出异常就换下一个，全部失败才用容错解码兜底。
-- **分章策略**：正则匹配标题行（长度限制 40 字以内，避免正文误判）；第一章之前若有内容，单独成章。
-- **搜索高亮**：先渲染正文，再用 `TreeWalker` 遍历文本节点包 `<mark>`，不碰 HTML 结构，不会被用户内容里的尖括号破坏。
-- **进度记忆**：整本书和进度存在 `localStorage` 的单个 key 里，写入超限时提示但不打断阅读。
-
-## 目录
-
-```
-文本阅读器/
-├── index.html      页面结构
-├── style.css       样式（三套主题用 CSS 变量切换）
-├── app.js          全部逻辑：导入、解析、渲染、搜索、设置
-├── docs/
-│   └── preview.png 界面截图
-└── README.md
-```
-
-## 已知限制
-
-- 只解析纯文本；PDF / Word 需要先另存为 txt。
-- 单本书受 `localStorage` 容量限制（一般 5 MB 左右），超大文件能读但可能存不进书架。
-- 章节识别基于标题规则，没有标题的纯长文会整体算作「正文」一章。
+- 上游基础：`lx102911/yiyue-reader`（纯前端一页文本阅读器）。
+- EPUB 浏览器内解压使用 [fflate](https://github.com/101arrowz/fflate)（MIT License）。
+- 本仓库只包含阅读器代码，不包含任何小说正文。
