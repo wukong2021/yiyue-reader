@@ -17,7 +17,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {};
   [
-    'authView', 'authForm', 'tokenInput', 'tokenEye', 'ownerInput', 'repoInput',
+    'authView', 'authForm', 'tokenInput', 'tokenEye',
     'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'repoChip', 'refreshBtn',
     'configBtn', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
@@ -167,18 +167,15 @@
   }
 
   /* ---------- 登录 ---------- */
-  function showAuth(message, prefill) {
+  function showAuth(message) {
     els.authView.classList.remove('is-hidden');
     els.app.classList.add('is-hidden');
     closeDialog();
-    const src = prefill || state.auth || {};
-    els.ownerInput.value = src.owner || DEFAULTS.owner;
-    els.repoInput.value = src.repo || DEFAULTS.repo;
     els.tokenInput.value = '';
     els.authError.textContent = message || '';
     els.authError.classList.toggle('is-hidden', !message);
     els.authSubmit.disabled = false;
-    els.authSubmit.textContent = '打开书房';
+    els.authSubmit.textContent = '进入书房';
     setTimeout(() => { try { els.tokenInput.focus(); } catch (_) {} }, 50);
   }
   function authError(message) {
@@ -1164,9 +1161,17 @@
     const message = err && err.message ? err.message : '操作失败';
     setStatus(message, 'error');
     if (err instanceof ApiError && err.status === 401 && state.auth && !els.app.classList.contains('is-hidden')) {
-      toast('Token 已失效，请重新输入');
-      logout(message);
+      toast('阅读凭证已过期，请重新输入');
+      logout('阅读凭证无效或已过期，请联系送书人。');
     }
+  }
+
+  function authFriendlyMessage(err) {
+    if (err instanceof ApiError) {
+      if (err.status === 401 || err.status === 403 || err.status === 404) return '阅读凭证无效或已过期，请联系送书人。';
+      if (err.status === 0) return '暂时连不上书库，请检查网络后再试。';
+    }
+    return '暂时打不开书房，请稍后再试。';
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -1174,21 +1179,17 @@
     els.authForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       const token = els.tokenInput.value.trim();
-      const owner = els.ownerInput.value.trim() || DEFAULTS.owner;
-      const repo = els.repoInput.value.trim() || DEFAULTS.repo;
-      if (!token) { authError('请输入 Token'); return; }
-      if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo)) {
-        authError('用户名和仓库名只能包含字母、数字、点、下划线和连字符');
-        return;
-      }
+      const owner = DEFAULTS.owner;
+      const repo = DEFAULTS.repo;
+      if (!token) { authError('请输入阅读凭证'); return; }
       els.authSubmit.disabled = true;
-      els.authSubmit.textContent = '正在连接…';
+      els.authSubmit.textContent = '正在打开…';
       els.authError.classList.add('is-hidden');
       try {
         await connect({ token, owner, repo, branch: '' });
       } catch (err) {
         removeAuth();
-        showAuth(err && err.message ? err.message : '连接失败', { owner, repo });
+        showAuth(authFriendlyMessage(err));
       }
     });
     els.tokenEye.addEventListener('click', () => {
