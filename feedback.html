@@ -86,6 +86,7 @@
   .file-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
   .book { font-size: 13px; color: var(--accent); font-weight: 600; }
   .chapter { font-size: 17px; font-weight: 700; margin: 4px 0 4px; line-height: 1.45; }
+  .chapter-source { font-size: 11px; color: var(--muted); margin: 0 0 4px; font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
   .time { font-size: 11px; color: var(--muted); }
   .note { margin: 16px 0 0; padding: 12px 14px; border-left: 3px solid #d5a044; background: var(--highlight); border-radius: 0 10px 10px 0; }
   .note + .note { margin-top: 10px; }
@@ -157,7 +158,7 @@
     </div>
 
     <div id="list"></div>
-    <a class="back" href="./?v=20261230b">← 返回阅读器</a>
+    <a class="back" href="./?v=20261230c">← 返回阅读器</a>
   </section>
 </div>
 <script>
@@ -334,6 +335,7 @@
           readerId: parts[1],
           book: parsed.book || '',
           chapterFile: parsed.chapterFile || '',
+          chapterTitle: parsed.chapterTitle || '',
           chapterPath: parsed.chapterPath || '',
           annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
           updatedAt: parsed.updatedAt || ''
@@ -478,8 +480,17 @@
     head.append(book, time);
     var chapter = document.createElement('div');
     chapter.className = 'chapter';
-    chapter.textContent = (file.chapterFile || '章节').replace(/\.[^.]+$/, '');
+    var sourceFile = file.chapterFile || '';
+    var sourceBase = sourceFile.replace(/\.[^.]+$/, '');
+    var displayTitle = file.chapterTitle || sourceBase || '章节';
+    chapter.textContent = displayTitle;
     card.append(head, chapter);
+    if (sourceFile && displayTitle !== sourceBase) {
+      var sourceLine = document.createElement('div');
+      sourceLine.className = 'chapter-source';
+      sourceLine.textContent = '源文件：' + sourceFile;
+      card.appendChild(sourceLine);
+    }
     file.annotations.forEach(function (note) {
       var block = document.createElement('div');
       block.className = 'note';
@@ -624,6 +635,7 @@
           readerId: newId,
           book: file.book,
           chapterFile: file.chapterFile,
+          chapterTitle: (targetParsed && targetParsed.chapterTitle) || file.chapterTitle || '',
           chapterPath: file.chapterPath,
           annotations: annotations,
           updatedAt: updatedAt
