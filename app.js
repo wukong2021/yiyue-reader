@@ -39,6 +39,7 @@
   const els = {};
   [
     'authView', 'authForm', 'tokenInput', 'tokenEye', 'feedbackTokenInput', 'feedbackTokenEye',
+    'authBrandNote', 'authTitle', 'shelfBrandNote',
     'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'refreshBtn',
     'configBtn', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
@@ -300,6 +301,7 @@
 
   /* ---------- 登录 ---------- */
   function showAuth(message) {
+    applyBranding(null);
     els.authView.classList.remove('is-hidden');
     els.app.classList.add('is-hidden');
     closeDialog();
@@ -322,7 +324,15 @@
   function showApp() {
     els.authView.classList.add('is-hidden');
     els.app.classList.remove('is-hidden');
-    document.title = '梅笺 · 给丽梅的私人书房';
+  }
+  function applyBranding(record) {
+    const personal = !!(record && record.personal && record.remark);
+    const note = personal ? `给${record.remark}的私人书房` : '私人书房';
+    const heading = personal ? `欢迎来到${record.remark}的书房` : '欢迎来到私人书房';
+    document.title = '梅笺 · ' + note;
+    if (els.authBrandNote) els.authBrandNote.textContent = note;
+    if (els.shelfBrandNote) els.shelfBrandNote.textContent = note;
+    if (els.authTitle) els.authTitle.textContent = heading;
   }
   function logout(message) {
     const prev = state.auth || {};
@@ -346,6 +356,7 @@
     els.bookCount.textContent = '0';
     els.reader.classList.add('is-hidden');
     els.ttsBar.classList.add('is-hidden');
+    els.mobileTocBtn.classList.add('is-hidden');
     els.welcome.classList.remove('is-hidden');
     showShelfEmpty(false, false);
   }
@@ -462,7 +473,7 @@
     if (record.readTokenHash !== readTokenHash || record.feedbackTokenHash !== feedbackTokenHash) {
       return { ok: false, readerId, message: '这两枚凭证不是同一套，请使用发给你的那一对凭证。' };
     }
-    return { ok: true, readerId };
+    return { ok: true, readerId, record };
   }
 
   /* ---------- 书库 ---------- */
@@ -700,6 +711,7 @@
     els.welcome.classList.add('is-hidden');
     els.reader.classList.remove('is-hidden');
     els.ttsBar.classList.toggle('is-hidden', !ttsState.supported);
+    els.mobileTocBtn.classList.remove('is-hidden');
     showFloatingControls();
     updateTtsUI();
   }
@@ -1247,11 +1259,13 @@
     let startX = 0;
     let startY = 0;
     let longPressed = false;
+    let lastPointerType = 'mouse';
     const cancel = () => {
       if (timer) { clearTimeout(timer); timer = null; }
     };
     span.addEventListener('pointerdown', (event) => {
-      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      lastPointerType = event.pointerType || 'mouse';
+      if (lastPointerType === 'mouse' && event.button !== 0) return;
       startX = event.clientX;
       startY = event.clientY;
       longPressed = false;
@@ -1279,6 +1293,14 @@
     span.addEventListener('pointerup', finish);
     span.addEventListener('pointercancel', () => { cancel(); longPressed = false; });
     span.addEventListener('pointerleave', () => { cancel(); longPressed = false; });
+    span.addEventListener('contextmenu', (event) => {
+      if (lastPointerType !== 'mouse') return;
+      event.preventDefault();
+      cancel();
+      longPressed = false;
+      suppressSentenceClickUntil = Date.now() + 400;
+      openAnnotationSheet(span, Number(span.dataset.ttsIndex));
+    });
   }
 
   function safePathSegment(value) {
@@ -2088,7 +2110,7 @@
       annotationTitle.textContent = '圈注';
       const annotationNote = document.createElement('p');
       annotationNote.className = 'token-info';
-      annotationNote.textContent = '长按句子选择标签圈注，必须选一个标签；点当前标签可取消。换章时会同步给送书人。';
+      annotationNote.textContent = '长按句子（电脑上也可右键）选择标签圈注，必须选一个标签；点当前标签可取消。换章时会同步给送书人。';
       const annotationStatus = document.createElement('p');
       annotationStatus.className = 'token-info';
       annotationStatus.textContent = getFeedbackToken() ? '圈注同步：已就绪' : '圈注同步：尚未配置';
@@ -2206,8 +2228,15 @@
         authError(pairing.message);
         return;
       }
+      const record = pairing.record || {};
       try {
-        await connect({ token, owner, repo, branch: '', feedbackToken, readerId: pairing.readerId });
+        await connect({
+          token, owner, repo, branch: '', feedbackToken,
+          readerId: pairing.readerId,
+          remark: record.remark || '',
+          personal: Boolean(record.personal)
+        });
+        applyBranding(record);
       } catch (err) {
         removeAuth();
         showAuth(authFriendlyMessage(err));
@@ -2331,7 +2360,11 @@
           return;
         }
         // 网络暂时不可用时沿用已保存的登录，避免离线阅读被锁住
-        pairing = { ok: true, readerId: auth.readerId };
+        pairing = {
+          ok: true,
+          readerId: auth.readerId,
+          record: { remark: auth.remark || '', personal: Boolean(auth.personal) }
+        };
       }
       if (!pairing.ok) {
         clearAuthStorage();
@@ -2345,6 +2378,10 @@
         showAuth('这两枚凭证不是同一套，请使用发给你的那一对凭证。');
         return;
       }
+      const record = pairing.record || {};
+      auth.remark = record.remark || '';
+      auth.personal = Boolean(record.personal);
+      applyBranding(record);
       state.auth = auth;
       state.auth.branch = auth.branch || 'main';
       setFeedbackToken(auth.feedbackToken);
