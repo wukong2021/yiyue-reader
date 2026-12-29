@@ -10,7 +10,7 @@
 <meta name="description" content="梅笺，给丽梅的私人书房。">
 <title>梅笺 · 给丽梅的私人书房</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23a85d70'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%23fff' font-family='serif'%3E%E6%A2%85%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261229j">
+<link rel="stylesheet" href="style.css?v=20261229k">
 </head>
 <body data-theme="day">
 
@@ -29,6 +29,13 @@
         <span class="secret-wrap">
           <input class="input" id="tokenInput" type="password" spellcheck="false" autocomplete="off" placeholder="输入发布者给你的阅读凭证" required>
           <button type="button" class="eye" id="tokenEye" aria-label="显示或隐藏阅读凭证">显示</button>
+        </span>
+      </label>
+      <label class="field">
+        <span>反馈凭证</span>
+        <span class="secret-wrap">
+          <input class="input" id="feedbackTokenInput" type="password" spellcheck="false" autocomplete="off" placeholder="输入发布者给你的反馈凭证" required>
+          <button type="button" class="eye" id="feedbackTokenEye" aria-label="显示或隐藏反馈凭证">显示</button>
         </span>
       </label>
       <p class="form-error is-hidden" id="authError"></p>
@@ -133,9 +140,13 @@
   <div class="dialog" id="dialog"></div>
 </div>
 
+<div class="annotation-sheet is-hidden" id="annotationSheet">
+  <div class="annotation-sheet-panel" id="annotationSheetPanel"></div>
+</div>
+
 <div class="toast" id="toast" role="status"></div>
 
 <script src="fflate.min.js"></script>
-<script src="app.js?v=20261229j"></script>
+<script src="app.js?v=20261229k"></script>
 </body>
 </html>
