@@ -18,13 +18,13 @@
   const els = {};
   [
     'authView', 'authForm', 'tokenInput', 'tokenEye',
-    'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'repoChip', 'refreshBtn',
+    'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'refreshBtn',
     'configBtn', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
     'stage', 'welcome', 'welcomeTitle', 'welcomeText', 'pickBookBtn', 'reader',
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
-    'overlay', 'dialog', 'toast'
+    'overlay', 'dialog', 'toast', 'mobileTocBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
@@ -185,7 +185,6 @@
   function showApp() {
     els.authView.classList.add('is-hidden');
     els.app.classList.remove('is-hidden');
-    els.repoChip.textContent = `${state.auth.owner}/${state.auth.repo}`;
     document.title = '梅笺 · 给丽梅的私人书房';
   }
   function logout(message) {
@@ -1148,6 +1147,8 @@
 
   /* ---------- 侧栏 ---------- */
   function openShelf() {
+    if (state.book) state.expandedBook = state.book.title;
+    renderBooks();
     els.app.classList.add('shelf-open');
     els.scrim.classList.remove('is-hidden');
   }
@@ -1208,6 +1209,7 @@
     els.menuBtn.addEventListener('click', () => {
       if (els.app.classList.contains('shelf-open')) closeShelf(); else openShelf();
     });
+    els.mobileTocBtn.addEventListener('click', openShelf);
     els.scrim.addEventListener('click', closeShelf);
     els.pickBookBtn.addEventListener('click', () => {
       if (window.innerWidth <= 900) openShelf();
