@@ -13,12 +13,13 @@
   const LS_FEEDBACK = 'yncloud.feedback.v1';
   const LS_ANNOTATIONS = 'yncloud.annotations.v1';
   const LS_ANNOTATION_NOTICE = 'yncloud.annotation.notice.v1';
+  const LS_TOC_ORDER = 'yncloud.toc.order.v1';
   const AUTH_COOKIE = 'yncloud_auth';
   const AUTH_DB = 'meijian-reader-auth-v1';
   const AUTH_STORE = 'auth';
   const AUTH_KEY = 'reader';
   const DEFAULTS = { owner: 'wukong2021', repo: 'my-novel' };
-  const BOOK_EXT = ['.txt', '.epub'];
+  const BOOK_EXT = ['.txt', '.epub', '.md', '.markdown'];
   const THEMES = ['plum', 'day', 'sepia', 'night'];
   const THEME_NAMES = { plum: '淡梅', day: '日间', sepia: '护眼', night: '夜间' };
   const ANNOTATION_LABELS = [
@@ -62,6 +63,7 @@
     unitChapters: [],
     ttsSentences: [],
     annotationStore: normalizeAnnotationStore(readJson(LS_ANNOTATIONS, null)),
+    tocOrder: readJson(LS_TOC_ORDER, {}),
     searchSeq: 0,
     filter: '',
     requestId: 0,
@@ -526,6 +528,9 @@
       if (tree.truncated) toast('仓库文件较多，仅列出了 GitHub 返回的首批文件');
       els.bookCount.textContent = String(state.books.length);
       renderBooks();
+      loadChapterIndexes(state.books).then((changed) => {
+        if (changed) renderBooks();
+      }).catch(() => {});
       showShelfEmpty(state.books.length === 0, false);
       if (state.books.length === 0) {
         setStatus('书库为空，请先发布小说');
@@ -553,6 +558,28 @@
     }
   }
 
+  async function loadChapterIndexes(books) {
+    if (!state.auth) return false;
+    const targets = (books || []).filter((book) => book.files.some((file) => isMarkdownExt(file.ext)));
+    if (!targets.length) return false;
+    let changed = false;
+    await Promise.all(targets.map(async (book) => {
+      try {
+        const path = 'books/' + book.title + '/chapters.json';
+        const data = await ghJson(`/repos/${encodeURIComponent(state.auth.owner)}/${encodeURIComponent(state.auth.repo)}/contents/${encodePath(path)}?ref=${encodeURIComponent(state.auth.branch || 'main')}`);
+        if (!data || !data.content) return;
+        const index = normalizeChapterIndex(JSON.parse(base64ToUtf8(data.content)));
+        if (index) {
+          book.chapterIndex = index;
+          changed = true;
+        }
+      } catch (_) {
+        // 没有章节索引时退回文件名显示，不影响阅读
+      }
+    }));
+    return changed;
+  }
+
   function isBookFile(path) {
     if (!path) return false;
     const lower = path.toLowerCase();
@@ -571,16 +598,98 @@
     return { book, rel };
   }
 
+  function isMarkdownExt(ext) {
+    return ext === '.md' || ext === '.markdown';
+  }
+
+  function parseMarkdownMeta(text) {
+    const source = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const lines = source.split('\n');
+    if (!lines.length || lines[0].trim() !== '---') return { meta: null, body: source };
+    let end = -1;
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].trim() === '---') { end = i; break; }
+    }
+    if (end < 0) return { meta: null, body: source };
+    const meta = {};
+    for (let i = 1; i < end; i++) {
+      const match = lines[i].match(/^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/);
+      if (!match) continue;
+      let value = match[2].trim();
+      if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'")))) {
+        value = value.slice(1, -1);
+      }
+      meta[match[1]] = value;
+    }
+    return { meta, body: lines.slice(end + 1).join('\n') };
+  }
+
+  function formatMarkdownTitle(meta, fallback = '') {
+    const data = meta || {};
+    let volume = String(data.volume || '').trim();
+    const volumeMatch = volume.match(/^v(\d+)$/i);
+    if (volumeMatch) volume = '第' + volumeMatch[1].padStart(2, '0') + '卷';
+    else if (volume && !/^第/.test(volume)) volume = '第' + volume + '卷';
+    const numRaw = String(data.num == null ? '' : data.num).trim();
+    const chapterPart = numRaw
+      ? (/^\d+$/.test(numRaw) ? '第' + numRaw.padStart(2, '0') + '章' : numRaw)
+      : '';
+    const title = String(data.title || '').trim();
+    const prefix = [volume, chapterPart].filter(Boolean).join(' ');
+    if (prefix && title) return prefix + ' ' + title;
+    if (prefix) return prefix;
+    return title || fallback;
+  }
+
+  function parseMarkdownChapters(text, fallbackTitle = '') {
+    const parsed = parseMarkdownMeta(text);
+    const body = String(parsed.body || '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim();
+    if (!body) return [];
+    return [{ title: formatMarkdownTitle(parsed.meta, fallbackTitle), text: body }];
+  }
+
+  function normalizeChapterIndex(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.chapters || typeof raw.chapters !== 'object') return null;
+    const chapters = {};
+    for (const key of Object.keys(raw.chapters)) {
+      const value = raw.chapters[key];
+      if (value && typeof value === 'object') chapters[key] = value;
+    }
+    return chapters;
+  }
+
+  function chapterIndexTitle(book, file) {
+    if (!book || !book.chapterIndex || !isMarkdownExt(file.ext)) return '';
+    const meta = book.chapterIndex[file.rel] || book.chapterIndex[file.name];
+    return meta ? formatMarkdownTitle(meta, '') : '';
+  }
+
+  function getBookOrder(title) {
+    return state.tocOrder && state.tocOrder[title] === 'desc' ? 'desc' : 'asc';
+  }
+
+  function toggleBookOrder(title) {
+    if (!state.tocOrder || typeof state.tocOrder !== 'object') state.tocOrder = {};
+    state.tocOrder[title] = getBookOrder(title) === 'desc' ? 'asc' : 'desc';
+    writeJson(LS_TOC_ORDER, state.tocOrder);
+    renderBooks();
+  }
+
   function bookUnits(book) {
     const ordered = book.outline
       ? [book.outline].concat(book.files.filter((file) => file !== book.outline))
       : book.files.slice();
-    return ordered.map((file) => ({
-      file,
-      kind: file === book.outline ? 'outline' : (file.ext === '.epub' ? 'epub' : 'text'),
-      chapters: null,
-      loading: null
-    }));
+    return ordered.map((file) => {
+      const isOutline = file === book.outline;
+      return {
+        file,
+        kind: isOutline ? 'outline' : (file.ext === '.epub' ? 'epub' : 'text'),
+        displayTitle: isOutline ? '作品大纲' : (chapterIndexTitle(book, file) || file.title),
+        chapters: null,
+        loading: null
+      };
+    });
   }
 
   function renderBooks() {
@@ -605,7 +714,10 @@
     }
     for (const book of list) {
       const expanded = state.expandedBook === book.title;
+      const order = getBookOrder(book.title);
       const li = document.createElement('li');
+      const shell = document.createElement('div');
+      shell.className = 'book-shell';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'book-btn' + (state.book && state.book.title === book.title ? ' active' : '');
@@ -632,17 +744,34 @@
         state.expandedBook = expanded ? null : book.title;
         renderBooks();
       });
-      li.appendChild(btn);
+      const orderBtn = document.createElement('button');
+      orderBtn.type = 'button';
+      orderBtn.className = 'book-order-btn';
+      orderBtn.dataset.order = order;
+      orderBtn.textContent = order === 'desc' ? '逆序' : '正序';
+      orderBtn.title = order === 'desc' ? '当前按逆序显示章节，点击切换为正序' : '当前按正序显示章节，点击切换为逆序';
+      orderBtn.setAttribute('aria-label', `《${book.title}》章节排序：${order === 'desc' ? '逆序' : '正序'}，点击切换`);
+      orderBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        toggleBookOrder(book.title);
+      });
+      shell.append(btn, orderBtn);
+      li.appendChild(shell);
       if (expanded) {
         const toc = document.createElement('ul');
         toc.className = 'book-toc';
-        bookUnits(book).forEach((unit, ui) => {
+        const entries = bookUnits(book).map((unit, index) => ({ unit, index }));
+        const outlineEntry = entries.find((entry) => entry.unit.kind === 'outline');
+        const rest = entries.filter((entry) => entry !== outlineEntry);
+        if (order === 'desc') rest.reverse();
+        const displayEntries = outlineEntry ? [outlineEntry].concat(rest) : rest;
+        displayEntries.forEach(({ unit, index: ui }) => {
           const subLi = document.createElement('li');
           const item = document.createElement('button');
           item.type = 'button';
           item.className = 'book-toc-item' +
             (state.book && state.book.title === book.title && state.unitIndex === ui ? ' active' : '');
-          item.textContent = unit.kind === 'outline' ? '作品大纲' : unit.file.title;
+          item.textContent = unit.displayTitle;
           item.title = unit.file.path;
           item.addEventListener('click', (event) => {
             event.stopPropagation();
@@ -815,12 +944,17 @@
         let text = '';
         if (unit.file.ext === '.epub') {
           text = parseEpub(buffer).map((part) => part.text).join('\n\n');
+        } else if (isMarkdownExt(unit.file.ext)) {
+          const parsed = parseMarkdownChapters(decodeText(buffer), '作品大纲');
+          text = parsed.length ? parsed[0].text : '';
         } else {
           text = decodeText(buffer).replace(/\r\n?/g, '\n').trim();
         }
         chapters = text ? [{ title: '作品大纲', text, outline: true }] : [];
       } else if (unit.kind === 'epub') {
         chapters = parseEpub(buffer);
+      } else if (isMarkdownExt(unit.file.ext)) {
+        chapters = parseMarkdownChapters(decodeText(buffer), unit.file.title);
       } else {
         chapters = parseTxt(decodeText(buffer), unit.file.title);
       }
@@ -1386,11 +1520,15 @@
             if (!delRes.ok) throw new Error('feedback delete failed ' + delRes.status);
           }
         } else {
+          const chapterTitles = Array.from(new Set(annotations
+            .map((item) => String(item.chapterTitle || '').trim())
+            .filter(Boolean)));
           const payload = {
             version: 2,
             readerId: entry.readerId,
             book: entry.book,
             chapterFile: entry.chapterFile,
+            chapterTitle: chapterTitles.length === 1 ? chapterTitles[0] : '',
             chapterPath: entry.chapterPath,
             annotations: annotations.map((item) => ({
               subIndex: item.subIndex,
