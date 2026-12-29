@@ -74,6 +74,7 @@
   .reader-name { font-size: 19px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
   .reader-id { font-size: 11px; color: var(--muted); margin-top: 4px; letter-spacing: .02em; word-break: break-all; line-height: 1.7; }
   .badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; border: 1px solid currentColor; color: #b3402f; vertical-align: middle; }
+  .badge.badge-personal { color: var(--accent); }
   .reader-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .reader-actions button { padding: 8px 12px; font-size: 12.5px; }
   .reader-empty { color: var(--muted); font-size: 13px; padding: 14px 2px 2px; line-height: 1.8; }
@@ -156,7 +157,7 @@
     </div>
 
     <div id="list"></div>
-    <a class="back" href="./?v=20261230a">← 返回阅读器</a>
+    <a class="back" href="./?v=20261230b">← 返回阅读器</a>
   </section>
 </div>
 <script>
@@ -401,6 +402,12 @@
       unregisteredBadge.textContent = '未登记凭证';
       name.appendChild(unregisteredBadge);
     }
+    if (record && record.personal) {
+      var personalBadge = document.createElement('span');
+      personalBadge.className = 'badge badge-personal';
+      personalBadge.textContent = '专属书房';
+      name.appendChild(personalBadge);
+    }
     var idLine = document.createElement('div');
     idLine.className = 'reader-id';
     var idText = '匿名编号 ' + readerId + ' · ' + files.length + ' 章有圈注 · ' + noteCount + ' 处圈注';
@@ -420,6 +427,12 @@
       remarkBtn.textContent = '改备注';
       remarkBtn.addEventListener('click', function () { editRemark(readerId); });
       actions.appendChild(remarkBtn);
+      var personalBtn = document.createElement('button');
+      personalBtn.type = 'button';
+      personalBtn.className = 'ghost';
+      personalBtn.textContent = record.personal ? '取消专属书房' : '设为专属书房';
+      personalBtn.addEventListener('click', function () { togglePersonal(readerId); });
+      actions.appendChild(personalBtn);
       var migrateBtn = document.createElement('button');
       migrateBtn.type = 'button';
       migrateBtn.className = 'ghost';
@@ -633,6 +646,11 @@
         freshOld.disabled = true;
         freshOld.replacedBy = newId;
         freshOld.updatedAt = new Date().toISOString();
+        var newReader = state.registry.readers[newId];
+        if (freshOld.personal && newReader && !newReader.personal) {
+          newReader.personal = true;
+          newReader.updatedAt = freshOld.updatedAt;
+        }
         await saveRegistry('reader: disable ' + oldId + ' after migration');
       }
       await loadAll();
@@ -661,6 +679,29 @@
     } catch (err) {
       record.remark = previous;
       var message = '备注名没有保存。';
+      if (err && err.status === 403) message = '回执查看凭证没有写入权限，请重新生成时把反馈仓库的 Contents 设为 Read and write。';
+      else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
+      flash(message, true);
+    }
+  }
+
+  async function togglePersonal(readerId) {
+    var record = state.registry.readers[readerId];
+    if (!record) return;
+    var previous = Boolean(record.personal);
+    var previousUpdatedAt = record.updatedAt;
+    record.personal = !previous;
+    record.updatedAt = new Date().toISOString();
+    try {
+      await saveRegistry('reader: personal study ' + readerId + ' = ' + record.personal);
+      render();
+      flash(record.personal
+        ? '已为「' + remarkOf(readerId) + '」开启专属书房，显示“给' + remarkOf(readerId) + '的私人书房”。读者刷新页面后生效。'
+        : '已为「' + remarkOf(readerId) + '」关闭专属书房，读者刷新页面后显示中性书房。');
+    } catch (err) {
+      record.personal = previous;
+      record.updatedAt = previousUpdatedAt;
+      var message = '专属书房设置没有保存。';
       if (err && err.status === 403) message = '回执查看凭证没有写入权限，请重新生成时把反馈仓库的 Contents 设为 Read and write。';
       else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
       flash(message, true);
@@ -709,6 +750,7 @@
         readTokenHash: readHash,
         feedbackTokenHash: feedbackHash,
         remark: remark || '未命名读者',
+        personal: false,
         createdAt: now,
         updatedAt: now,
         disabled: false,
