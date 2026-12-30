@@ -359,7 +359,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231p">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231q">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -424,6 +424,7 @@
     adoptionsSha: null,
     authorStates: { version: 1, items: {} },
     authorStatesSha: null,
+    activity: { version: 1, readers: {} },
     groups: [],
     activeTab: 'review',
     profileReaderId: '',
@@ -462,6 +463,7 @@
     state.adoptionsSha = null;
     state.authorStates = { version: 1, items: {} };
     state.authorStatesSha = null;
+    state.activity = { version: 1, readers: {} };
     state.groups = [];
     state.activeTab = 'review';
     state.profileReaderId = '';
@@ -871,6 +873,9 @@
       var blobs = (tree.tree || []).filter(function (item) {
         return item.type === 'blob' && /^annotations\/[^/]+\/.+\.json$/.test(item.path);
       });
+      var activityBlobs = (tree.tree || []).filter(function (item) {
+        return item.type === 'blob' && /^activity\/[^/]+\.json$/.test(item.path);
+      });
       await Promise.all([loadRegistry(), loadVault(), loadVersions(), loadAdoptions(), loadAuthorStates()]);
       var files = [];
       var total = blobs.length;
@@ -914,6 +919,17 @@
       var workers = [];
       for (var w = 0; w < Math.max(1, concurrency); w++) workers.push(fetchOne());
       await Promise.all(workers);
+      state.activity = { version: 1, readers: {} };
+      await Promise.all(activityBlobs.map(async function (blob) {
+        try {
+          var actRes = await api('/contents/' + encodePath(blob.path) + '?ref=main');
+          var actData = await actRes.json();
+          var actParsed = JSON.parse(base64ToUtf8(actData.content));
+          var actReaderId = String((actParsed && actParsed.readerId) || blob.path.split('/')[1].replace(/\.json$/i, ''));
+          if (!actReaderId) return;
+          state.activity.readers[actReaderId] = normalizeActivityRecord(actParsed, actReaderId);
+        } catch (_) {}
+      }));
       state.files = files;
       state.activeTab = tabFromHash();
       render();
@@ -2445,6 +2461,90 @@
     return span;
   }
 
+  function normalizeActivityRecord(raw, readerId) {
+    var id = String(readerId || (raw && raw.readerId) || '');
+    var out = {
+      version: 1, readerId: id, lastLoginAt: '', lastReadAt: '', lastChapterKey: '',
+      lastBook: '', lastChapterTitle: '', chapters: {}, updatedAt: ''
+    };
+    if (!raw || typeof raw !== 'object') return out;
+    out.lastLoginAt = String(raw.lastLoginAt || '');
+    out.lastReadAt = String(raw.lastReadAt || '');
+    out.lastChapterKey = String(raw.lastChapterKey || '');
+    out.lastBook = String(raw.lastBook || '');
+    out.lastChapterTitle = String(raw.lastChapterTitle || '');
+    out.updatedAt = String(raw.updatedAt || '');
+    var chapters = raw.chapters && typeof raw.chapters === 'object' && !Array.isArray(raw.chapters) ? raw.chapters : {};
+    Object.keys(chapters).forEach(function (key) {
+      var item = chapters[key];
+      if (!item || typeof item !== 'object') return;
+      out.chapters[key] = {
+        book: String(item.book || ''),
+        chapterPath: String(item.chapterPath || ''),
+        chapterFile: String(item.chapterFile || ''),
+        subIndex: Math.max(0, Number(item.subIndex) || 0),
+        chapterTitle: String(item.chapterTitle || ''),
+        firstOpenedAt: String(item.firstOpenedAt || item.lastOpenedAt || ''),
+        lastOpenedAt: String(item.lastOpenedAt || item.firstOpenedAt || '')
+      };
+    });
+    return out;
+  }
+
+  function activityOf(readerId) {
+    return state.activity && state.activity.readers ? (state.activity.readers[readerId] || null) : null;
+  }
+
+  function activityChapterList(activity) {
+    if (!activity || !activity.chapters || typeof activity.chapters !== 'object') return [];
+    return Object.keys(activity.chapters).map(function (key) {
+      var item = activity.chapters[key] || {};
+      return Object.assign({ key: key }, item);
+    }).sort(function (a, b) {
+      return String(b.lastOpenedAt || '').localeCompare(String(a.lastOpenedAt || ''));
+    });
+  }
+
+  function activityLastChapter(activity) {
+    if (!activity) return null;
+    if (activity.lastChapterKey && activity.chapters && activity.chapters[activity.lastChapterKey]) {
+      return activity.chapters[activity.lastChapterKey];
+    }
+    var chapters = activityChapterList(activity);
+    return chapters.length ? chapters[0] : null;
+  }
+
+  function activityStatsReaders() {
+    return Object.keys(state.registry.readers).filter(function (id) {
+      var record = state.registry.readers[id];
+      return record && record.role !== 'author' && !record.disabled && !record.replacedBy;
+    });
+  }
+
+  function startOfLocalDay(date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  }
+
+  function activitySummary() {
+    var now = new Date();
+    var startToday = startOfLocalDay(now).getTime();
+    var startWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6).getTime();
+    var ids = activityStatsReaders();
+    var summary = { readers: ids.length, todayLogin: 0, weekLogin: 0, todayRead: 0, weekRead: 0, everRead: 0 };
+    ids.forEach(function (id) {
+      var act = activityOf(id);
+      if (!act) return;
+      var loginMs = Date.parse(act.lastLoginAt || '') || 0;
+      var readMs = Date.parse(act.lastReadAt || '') || 0;
+      if (loginMs >= startToday) summary.todayLogin++;
+      if (loginMs >= startWeek) summary.weekLogin++;
+      if (readMs >= startToday) summary.todayRead++;
+      if (readMs >= startWeek) summary.weekRead++;
+      if (readMs > 0 || activityChapterList(act).length > 0) summary.everRead++;
+    });
+    return summary;
+  }
+
   function renderProfile() {
     if (!profileReader) return;
     var list = buildAllContributions();
@@ -2516,6 +2616,59 @@
     });
     card.appendChild(statusRow);
     profileContent.appendChild(card);
+
+    var activityCard = document.createElement('div');
+    activityCard.className = 'card profile-block';
+    var activityTitle = document.createElement('h3');
+    activityTitle.textContent = '登录与阅读';
+    activityCard.appendChild(activityTitle);
+    if (record && record.role === 'author') {
+      var authorActivityHint = document.createElement('p');
+      authorActivityHint.className = 'hint';
+      authorActivityHint.textContent = '作者本人不纳入读者登录阅读统计。';
+      activityCard.appendChild(authorActivityHint);
+    } else {
+      var activity = activityOf(readerId);
+      if (!activity || (!activity.lastLoginAt && !activity.lastReadAt && !activityChapterList(activity).length)) {
+        var noActivity = document.createElement('p');
+        noActivity.className = 'hint';
+        noActivity.textContent = '还没有登录或阅读记录。';
+        activityCard.appendChild(noActivity);
+      } else {
+        var activityMeta = document.createElement('div');
+        activityMeta.className = 'meta';
+        activityMeta.style.lineHeight = '1.9';
+        activityMeta.textContent = '最近登录：' + (activity.lastLoginAt ? formatTime(activity.lastLoginAt) : '暂无') +
+          ' · 最近阅读：' + (activity.lastReadAt ? formatTime(activity.lastReadAt) : '暂无') +
+          ' · 已打开章节：' + activityChapterList(activity).length;
+        activityCard.appendChild(activityMeta);
+        var lastChapter = activityLastChapter(activity);
+        if (lastChapter) {
+          var lastChapterLine = document.createElement('div');
+          lastChapterLine.className = 'meta';
+          lastChapterLine.style.marginTop = '4px';
+          lastChapterLine.textContent = '最近读到：《' + (lastChapter.book || '未命名书籍') + '》' + (lastChapter.chapterTitle || lastChapter.chapterFile || '');
+          activityCard.appendChild(lastChapterLine);
+        }
+        activityChapterList(activity).forEach(function (chapter) {
+          var row = document.createElement('div');
+          row.className = 'stat-row';
+          row.style.marginTop = '8px';
+          var main = document.createElement('div');
+          var nm = document.createElement('div');
+          nm.className = 'name';
+          nm.textContent = chapter.chapterTitle || chapter.chapterFile || '未命名章节';
+          var meta = document.createElement('div');
+          meta.className = 'meta';
+          meta.textContent = '《' + (chapter.book || '未命名书籍') + '》 · 首次 ' + formatTime(chapter.firstOpenedAt) +
+            ' · 最近 ' + formatTime(chapter.lastOpenedAt);
+          main.append(nm, meta);
+          row.appendChild(main);
+          activityCard.appendChild(row);
+        });
+      }
+    }
+    profileContent.appendChild(activityCard);
 
     var labelCard = document.createElement('div');
     labelCard.className = 'card profile-block';
@@ -2664,6 +2817,81 @@
     addStat('覆盖章节', s.coveredChapters, function () { setActiveTab('review'); });
     addStat('所在章节已更新', s.updatedChapters, function () { setActiveTab('review'); });
     statsContent.appendChild(grid);
+
+    var activityCard = document.createElement('div');
+    activityCard.className = 'card stat-section';
+    var activityTitle = document.createElement('h3');
+    activityTitle.textContent = '读者登录与阅读（不含作者）';
+    activityCard.appendChild(activityTitle);
+    var activityTotals = activitySummary();
+    var activityGrid = document.createElement('div');
+    activityGrid.className = 'stat-grid';
+    function addActivityStat(label, value) {
+      var cell = document.createElement('div');
+      cell.className = 'stat-card';
+      var strong = document.createElement('strong');
+      strong.textContent = String(value);
+      var span = document.createElement('span');
+      span.textContent = label;
+      cell.append(strong, span);
+      activityGrid.appendChild(cell);
+    }
+    addActivityStat('今日登录读者', activityTotals.todayLogin);
+    addActivityStat('近7天登录读者', activityTotals.weekLogin);
+    addActivityStat('今日阅读读者', activityTotals.todayRead);
+    addActivityStat('近7天阅读读者', activityTotals.weekRead);
+    addActivityStat('累计读过至少一章', activityTotals.everRead);
+    addActivityStat('启用读者（不含作者）', activityTotals.readers);
+    activityCard.appendChild(activityGrid);
+    var activityHint = document.createElement('p');
+    activityHint.className = 'hint';
+    activityHint.textContent = '登录 = 凭证校验通过；阅读 = 章节正文成功打开。近 7 天含今天，同一读者只计一次，不含作者本人。';
+    activityCard.appendChild(activityHint);
+    var activityReaderIds = activityStatsReaders().sort(function (a, b) {
+      return remarkOf(a).localeCompare(remarkOf(b), 'zh-CN');
+    });
+    if (!activityReaderIds.length) {
+      var noActivityReaders = document.createElement('p');
+      noActivityReaders.className = 'hint';
+      noActivityReaders.textContent = '还没有可统计的读者。';
+      activityCard.appendChild(noActivityReaders);
+    }
+    activityReaderIds.forEach(function (id) {
+      var act = activityOf(id);
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      row.style.marginTop = '8px';
+      var main = document.createElement('div');
+      var nm = document.createElement('div');
+      nm.className = 'name';
+      nm.textContent = remarkOf(id);
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      var chapterCount = act ? activityChapterList(act).length : 0;
+      if (!act) {
+        meta.textContent = '暂无登录或阅读记录';
+      } else {
+        var last = activityLastChapter(act);
+        var parts = [];
+        parts.push('最近登录 ' + (act.lastLoginAt ? formatTime(act.lastLoginAt) : '暂无'));
+        parts.push('最近阅读 ' + (act.lastReadAt ? formatTime(act.lastReadAt) : '暂无'));
+        if (last) parts.push('读到《' + (last.book || '未命名书籍') + '》' + (last.chapterTitle || last.chapterFile || ''));
+        parts.push('已打开 ' + chapterCount + ' 章');
+        meta.textContent = parts.join(' · ');
+      }
+      main.append(nm, meta);
+      var num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = chapterCount + ' 章';
+      row.append(main, num);
+      row.addEventListener('click', function () {
+        state.profileReaderId = id;
+        renderProfile();
+        setActiveTab('readers');
+      });
+      activityCard.appendChild(row);
+    });
+    statsContent.appendChild(activityCard);
 
     var labelCard = document.createElement('div');
     labelCard.className = 'card stat-section';

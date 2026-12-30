@@ -14,6 +14,7 @@
   const LS_ANNOTATIONS = 'yncloud.annotations.v1';
   const LS_ANNOTATION_NOTICE = 'yncloud.annotation.notice.v1';
   const LS_TOC_ORDER = 'yncloud.toc.order.v1';
+  const LS_ACTIVITY = 'yncloud.activity.v1.';
   const AUTH_COOKIE = 'yncloud_auth';
   const AUTH_DB = 'meijian-reader-auth-v1';
   const AUTH_STORE = 'auth';
@@ -861,6 +862,7 @@
       if (requestId !== state.requestId) return;
       showReader();
       renderCurrent(false);
+      recordChapterRead(book, unit, state.subIndex, (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || unit.displayTitle);
       loadAnnotationsForUnit(book, unit);
       flushAnnotations();
       if (isAuthor()) {
@@ -1253,6 +1255,10 @@
   let annotationNeedsFlush = false;
   let annotationRetryTimer = null;
   let annotationFailing = false;
+  let activitySyncing = false;
+  let activityNeedsFlush = false;
+  let activityPending = false;
+  let activityTimer = 0;
 
   function getFeedbackToken() {
     if (state.auth && state.auth.feedbackToken) return state.auth.feedbackToken;
@@ -1800,6 +1806,228 @@
       cache: 'no-store',
       keepalive: Boolean(options.keepalive)
     });
+  }
+
+  /* ---------- 读者登录与阅读记录（仅普通读者，写反馈仓库 activity/<readerId>.json） ---------- */
+  function activityStorageKey(readerId) {
+    return LS_ACTIVITY + readerId;
+  }
+
+  function normalizeActivityRecord(raw, readerId) {
+    const id = String(readerId || (raw && raw.readerId) || '');
+    const out = {
+      version: 1,
+      readerId: id,
+      lastLoginAt: '',
+      lastReadAt: '',
+      lastChapterKey: '',
+      lastBook: '',
+      lastChapterTitle: '',
+      chapters: {},
+      updatedAt: ''
+    };
+    if (!raw || typeof raw !== 'object') return out;
+    out.lastLoginAt = String(raw.lastLoginAt || '');
+    out.lastReadAt = String(raw.lastReadAt || '');
+    out.lastChapterKey = String(raw.lastChapterKey || '');
+    out.lastBook = String(raw.lastBook || '');
+    out.lastChapterTitle = String(raw.lastChapterTitle || '');
+    out.updatedAt = String(raw.updatedAt || '');
+    const chapters = raw.chapters && typeof raw.chapters === 'object' && !Array.isArray(raw.chapters) ? raw.chapters : {};
+    Object.keys(chapters).forEach((key) => {
+      const item = chapters[key];
+      if (!item || typeof item !== 'object') return;
+      out.chapters[key] = {
+        book: String(item.book || ''),
+        chapterPath: String(item.chapterPath || ''),
+        chapterFile: String(item.chapterFile || ''),
+        subIndex: Math.max(0, Number(item.subIndex) || 0),
+        chapterTitle: String(item.chapterTitle || ''),
+        firstOpenedAt: String(item.firstOpenedAt || item.lastOpenedAt || ''),
+        lastOpenedAt: String(item.lastOpenedAt || item.firstOpenedAt || '')
+      };
+    });
+    return out;
+  }
+
+  function readLocalActivity(readerId) {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(activityStorageKey(readerId)) || 'null'); } catch (_) { raw = null; }
+    return normalizeActivityRecord(raw, readerId);
+  }
+
+  function saveLocalActivity(readerId, record) {
+    try { localStorage.setItem(activityStorageKey(readerId), JSON.stringify(record)); } catch (_) {}
+  }
+
+  function maxIsoTime(a, b) {
+    const sa = String(a || '');
+    const sb = String(b || '');
+    return sb > sa ? sb : sa;
+  }
+
+  function activityChapterKey(chapterPath, subIndex) {
+    return String(chapterPath || '') + '|' + String(Number(subIndex) || 0);
+  }
+
+  function mergeActivityRecords(a, b) {
+    const readerId = (b && b.readerId) || (a && a.readerId) || '';
+    const ra = normalizeActivityRecord(a, readerId);
+    const rb = normalizeActivityRecord(b, readerId);
+    const merged = normalizeActivityRecord(ra, readerId);
+    merged.readerId = readerId;
+    merged.lastLoginAt = maxIsoTime(ra.lastLoginAt, rb.lastLoginAt);
+    const useBLast = !!rb.lastReadAt && String(rb.lastReadAt) >= String(ra.lastReadAt || '');
+    merged.lastReadAt = useBLast ? rb.lastReadAt : ra.lastReadAt;
+    merged.lastChapterKey = useBLast ? rb.lastChapterKey : ra.lastChapterKey;
+    merged.lastBook = useBLast ? rb.lastBook : ra.lastBook;
+    merged.lastChapterTitle = useBLast ? rb.lastChapterTitle : ra.lastChapterTitle;
+    const keys = {};
+    Object.keys(ra.chapters).forEach((key) => { keys[key] = true; });
+    Object.keys(rb.chapters).forEach((key) => { keys[key] = true; });
+    Object.keys(keys).forEach((key) => {
+      const ca = ra.chapters[key];
+      const cb = rb.chapters[key];
+      if (!ca) { merged.chapters[key] = cb; return; }
+      if (!cb) { merged.chapters[key] = ca; return; }
+      const firstTimes = [ca.firstOpenedAt, cb.firstOpenedAt].filter(Boolean).sort();
+      const newer = String(ca.lastOpenedAt || '') >= String(cb.lastOpenedAt || '') ? ca : cb;
+      merged.chapters[key] = Object.assign({}, newer, {
+        firstOpenedAt: firstTimes.length ? firstTimes[0] : '',
+        lastOpenedAt: maxIsoTime(ca.lastOpenedAt, cb.lastOpenedAt)
+      });
+    });
+    merged.updatedAt = maxIsoTime(ra.updatedAt, rb.updatedAt);
+    return merged;
+  }
+
+  function recordReaderLogin() {
+    if (!state.auth || !state.auth.readerId || isAuthor()) return;
+    const readerId = state.auth.readerId;
+    const local = readLocalActivity(readerId);
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const prevMs = Date.parse(local.lastLoginAt || '') || 0;
+    const sameDay = prevMs > 0 && new Date(prevMs).toDateString() === new Date(nowMs).toDateString();
+    if (prevMs > 0 && sameDay && nowMs - prevMs < 30 * 60 * 1000) return;
+    local.lastLoginAt = now;
+    local.updatedAt = now;
+    saveLocalActivity(readerId, local);
+    activityPending = true;
+    scheduleActivityFlush();
+  }
+
+  function recordChapterRead(book, unit, subIndex, chapterTitle) {
+    if (!state.auth || !state.auth.readerId || isAuthor()) return;
+    if (!book || !unit || !unit.file) return;
+    const readerId = state.auth.readerId;
+    const local = readLocalActivity(readerId);
+    const chapterPath = String(unit.file.path || '');
+    const index = Math.max(0, Number(subIndex) || 0);
+    const key = activityChapterKey(chapterPath, index);
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const prevMs = Date.parse(local.lastReadAt || '') || 0;
+    if (local.lastChapterKey === key && prevMs > 0 && nowMs - prevMs < 10 * 60 * 1000) return;
+    const title = String(chapterTitle || unit.displayTitle || unit.file.title || unit.file.name || '');
+    const prior = local.chapters[key] || {};
+    local.chapters[key] = {
+      book: String(book.title || ''),
+      chapterPath,
+      chapterFile: String(unit.file.name || ''),
+      subIndex: index,
+      chapterTitle: title,
+      firstOpenedAt: prior.firstOpenedAt || now,
+      lastOpenedAt: now
+    };
+    local.lastReadAt = now;
+    local.lastChapterKey = key;
+    local.lastBook = String(book.title || '');
+    local.lastChapterTitle = title;
+    local.updatedAt = now;
+    saveLocalActivity(readerId, local);
+    activityPending = true;
+    scheduleActivityFlush();
+  }
+
+  function scheduleActivityFlush(delay = 1500) {
+    if (activityTimer) return;
+    activityTimer = setTimeout(() => {
+      activityTimer = 0;
+      flushActivity().catch(() => {});
+    }, delay);
+  }
+
+  async function flushActivity(options = {}) {
+    if (!state.auth || !state.auth.readerId || isAuthor()) return;
+    if (!activityPending) return;
+    if (activitySyncing) {
+      activityNeedsFlush = true;
+      return;
+    }
+    activitySyncing = true;
+    activityNeedsFlush = false;
+    const readerId = state.auth.readerId;
+    const encodedId = encodeURIComponent(readerId);
+    try {
+      let uploaded = false;
+      for (let attempt = 0; attempt < 3 && !uploaded; attempt++) {
+        const before = readLocalActivity(readerId);
+        const beforeJson = JSON.stringify(before);
+        const getRes = await feedbackApi('/contents/activity/' + encodedId + '.json?ref=main', { keepalive: options.keepalive });
+        let sha = null;
+        let remote = null;
+        if (getRes.status === 200) {
+          const data = await getRes.json();
+          sha = data.sha || null;
+          try { remote = JSON.parse(base64ToUtf8(data.content)); } catch (_) { remote = null; }
+        } else if (getRes.status !== 404) {
+          throw new Error('activity read failed ' + getRes.status);
+        }
+        const current = readLocalActivity(readerId);
+        const merged = mergeActivityRecords(remote, current);
+        merged.readerId = readerId;
+        merged.version = 1;
+        merged.updatedAt = new Date().toISOString();
+        const body = {
+          message: 'activity: update reader ' + readerId,
+          content: toBase64Utf8(JSON.stringify(merged, null, 2)),
+          branch: 'main'
+        };
+        if (sha) body.sha = sha;
+        const putRes = await feedbackApi('/contents/activity/' + encodedId + '.json', {
+          method: 'PUT',
+          body,
+          keepalive: options.keepalive
+        });
+        if (putRes.status === 409 || putRes.status === 422) continue;
+        if (!putRes.ok) throw new Error('activity write failed ' + putRes.status);
+        const after = readLocalActivity(readerId);
+        if (JSON.stringify(after) === beforeJson) {
+          saveLocalActivity(readerId, mergeActivityRecords(merged, after));
+          activityPending = false;
+        } else {
+          activityPending = true;
+          activityNeedsFlush = true;
+        }
+        uploaded = true;
+      }
+      if (!uploaded) throw new Error('activity conflict');
+    } catch (_) {
+      activityPending = true;
+      if (!activityTimer) {
+        activityTimer = setTimeout(() => {
+          activityTimer = 0;
+          flushActivity().catch(() => {});
+        }, 30000);
+      }
+    } finally {
+      activitySyncing = false;
+      if (activityNeedsFlush && activityPending) {
+        activityNeedsFlush = false;
+        scheduleActivityFlush(300);
+      }
+    }
   }
 
   async function flushAnnotations(options = {}) {
@@ -3762,6 +3990,7 @@
       if (state.subIndex < state.unitChapters.length - 1) {
         state.subIndex++;
         renderCurrent();
+        recordChapterRead(state.book, state.units[state.unitIndex], state.subIndex, (state.unitChapters[state.subIndex] || {}).title);
         return;
       }
       if (state.unitIndex < state.units.length - 1) {
@@ -3772,6 +4001,7 @@
     if (state.subIndex > 0) {
       state.subIndex--;
       renderCurrent();
+      recordChapterRead(state.book, state.units[state.unitIndex], state.subIndex, (state.unitChapters[state.subIndex] || {}).title);
       return;
     }
     if (state.unitIndex > 0) {
@@ -4190,6 +4420,7 @@
             role: record.role || 'reader'
           });
           applyBranding(record);
+          recordReaderLogin();
         } catch (err) {
           removeAuth();
           showAuth(authFriendlyMessage(err));
@@ -4233,11 +4464,13 @@
     window.addEventListener('beforeunload', () => {
       if (state.book && state.ttsSentences.length) saveTtsPosition(ttsState.currentIndex);
       flushAnnotations({ keepalive: true });
+      flushActivity({ keepalive: true });
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden' && state.book && state.ttsSentences.length) {
         saveTtsPosition(ttsState.currentIndex);
         flushAnnotations({ keepalive: true });
+        flushActivity({ keepalive: true });
       }
       if (document.visibilityState === 'visible') {
         setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
@@ -4246,7 +4479,7 @@
     window.addEventListener('focus', () => {
       setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
     });
-    window.addEventListener('online', () => { flushAnnotations(); });
+    window.addEventListener('online', () => { flushAnnotations(); flushActivity(); });
     els.stage.addEventListener('scroll', () => {
       const top = els.stage.scrollTop;
       const previous = state.lastStageScrollTop;
@@ -4317,6 +4550,7 @@
       const auth = await loadAuth();
     if (isValidAuth(auth)) {
       let pairing = null;
+      let pairingVerified = true;
       try {
         pairing = await verifyPairing(auth.token, auth.feedbackToken);
       } catch (err) {
@@ -4327,6 +4561,7 @@
           return;
         }
         // 网络暂时不可用时沿用已保存的登录，避免离线阅读被锁住
+        pairingVerified = false;
         pairing = {
           ok: true,
           readerId: auth.readerId,
@@ -4357,6 +4592,7 @@
       showApp();
       setStatus('正在连接书库…', 'busy');
       await loadBooks({ fromLogin: true });
+      if (pairingVerified) recordReaderLogin();
     } else {
       state.auth = null;
       showAuth('');
