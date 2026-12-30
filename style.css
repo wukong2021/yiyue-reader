@@ -135,6 +135,15 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
   background:var(--shelf);border-right:1px solid var(--line);padding:22px 16px 14px;
 }
 .shelf-tools{display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:14px}
+.continue-card{
+  display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;
+  border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));border-radius:12px;
+  padding:10px 12px;background:color-mix(in srgb,var(--accent) 7%,var(--card));
+  color:var(--ink);transition:background .15s,border-color .15s,box-shadow .15s;
+}
+.continue-card:hover{background:color-mix(in srgb,var(--accent) 12%,var(--card));border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 2px 8px rgba(50,40,25,.06)}
+.continue-label{font-size:13px;font-weight:700;color:var(--accent);line-height:1.3}
+.continue-sub{font-size:11px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 .search-box{position:relative;display:block;margin-bottom:12px}
 .search-box input{
   width:100%;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 55%,transparent);

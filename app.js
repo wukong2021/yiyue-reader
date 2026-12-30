@@ -7,7 +7,7 @@
 
   const API = 'https://api.github.com';
   const LS_AUTH = 'yncloud.auth.v1';
-  const LS_PROGRESS = 'yncloud.progress.v1';
+  const LS_PROGRESS = 'yncloud.progress.v2.';
   const LS_SETTINGS = 'yncloud.settings.v1';
   const LS_TTS_POS = 'yncloud.tts.pos.v1';
   const LS_FEEDBACK = 'yncloud.feedback.v1';
@@ -66,7 +66,7 @@
   [
     'authView', 'authForm', 'tokenInput', 'tokenEye', 'feedbackTokenInput', 'feedbackTokenEye',
     'authBrandNote', 'authTitle', 'shelfBrandNote',
-    'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'refreshBtn',
+    'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'refreshBtn', 'continueBtn', 'continueSub',
     'bootLoader', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
     'stage', 'welcome', 'welcomeTitle', 'welcomeText', 'pickBookBtn', 'reader',
@@ -397,6 +397,12 @@
     state.unitChapters = [];
     state.searchSeq++;
     state.requestId++;
+    progressPending = false;
+    progressSyncing = false;
+    progressNeedsFlush = false;
+    if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+    if (progressScrollTimer) { clearTimeout(progressScrollTimer); progressScrollTimer = null; }
+    if (els.continueBtn) els.continueBtn.classList.add('is-hidden');
     els.books.replaceChildren();
     els.bookCount.textContent = '0';
     els.reader.classList.add('is-hidden');
@@ -593,6 +599,7 @@
       if (state.expandedBook && !state.books.some((b) => b.title === state.expandedBook)) {
         state.expandedBook = null;
       }
+      loadCloudProgress();
     } catch (err) {
       handleError(err);
     } finally {
@@ -736,6 +743,7 @@
   }
 
   function renderBooks() {
+    renderContinueButton();
     const query = state.filter.trim().toLowerCase();
     const list = state.books.filter((b) => {
       if (!query) return true;
@@ -862,6 +870,8 @@
       if (requestId !== state.requestId) return;
       showReader();
       renderCurrent(false);
+      if (options.resume) restoreReadingPosition(options.resume);
+      saveProgress();
       recordChapterRead(book, unit, state.subIndex, (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || unit.displayTitle);
       loadAnnotationsForUnit(book, unit);
       flushAnnotations();
@@ -1261,6 +1271,11 @@
   let activityNeedsFlush = false;
   let activityPending = false;
   let activityTimer = 0;
+  let progressSyncing = false;
+  let progressNeedsFlush = false;
+  let progressPending = false;
+  let progressTimer = null;
+  let progressScrollTimer = null;
 
   function getFeedbackToken() {
     if (state.auth && state.auth.feedbackToken) return state.auth.feedbackToken;
@@ -4081,12 +4096,309 @@
     updateTtsUI();
     prefetchAdjacent();
   }
-  function loadProgress() {
-    return readJson(LS_PROGRESS, null);
+  function progressStorageKey(readerId) {
+    return LS_PROGRESS + readerId;
   }
+
+  function emptyProgress(readerId) {
+    return { version: 1, readerId: readerId || '', lastBook: '', books: {}, updatedAt: '' };
+  }
+
+  function normalizeProgressRecord(raw, readerId) {
+    var id = String(readerId || (raw && raw.readerId) || '');
+    var out = emptyProgress(id);
+    if (!raw || typeof raw !== 'object') return out;
+    var books = raw.books && typeof raw.books === 'object' && !Array.isArray(raw.books) ? raw.books : {};
+    Object.keys(books).forEach(function (key) {
+      var item = books[key];
+      if (!item || typeof item !== 'object') return;
+      var title = String(item.book || key || '');
+      if (!title) return;
+      out.books[title] = {
+        book: title,
+        chapterPath: String(item.chapterPath || ''),
+        chapterFile: String(item.chapterFile || ''),
+        chapterTitle: String(item.chapterTitle || ''),
+        chapterSha: String(item.chapterSha || '').toLowerCase(),
+        subIndex: Math.max(0, Number(item.subIndex) || 0),
+        sentenceIndex: Math.max(0, Number(item.sentenceIndex) || 0),
+        ratio: Math.max(0, Math.min(1, Number(item.ratio) || 0)),
+        updatedAt: String(item.updatedAt || '')
+      };
+    });
+    out.lastBook = String(raw.lastBook && out.books[raw.lastBook] ? raw.lastBook : '');
+    if (!out.lastBook) {
+      var latestBook = '';
+      var latestAt = '';
+      Object.keys(out.books).forEach(function (key) {
+        var at = out.books[key].updatedAt || '';
+        if (!latestBook || at > latestAt) { latestBook = key; latestAt = at; }
+      });
+      out.lastBook = latestBook;
+    }
+    out.updatedAt = String(raw.updatedAt || '');
+    return out;
+  }
+
+  function readLocalProgress() {
+    var readerId = state.auth && state.auth.readerId ? state.auth.readerId : '';
+    if (!readerId) return emptyProgress('');
+    return normalizeProgressRecord(readJson(progressStorageKey(readerId), null), readerId);
+  }
+
+  function writeLocalProgress(progress) {
+    var readerId = state.auth && state.auth.readerId ? state.auth.readerId : '';
+    if (!readerId) return;
+    progress.readerId = readerId;
+    writeJson(progressStorageKey(readerId), progress);
+  }
+
+  function mergeProgressRecords(a, b) {
+    var readerId = (b && b.readerId) || (a && a.readerId) || '';
+    var ra = normalizeProgressRecord(a, readerId);
+    var rb = normalizeProgressRecord(b, readerId);
+    var out = emptyProgress(readerId);
+    var keys = {};
+    Object.keys(ra.books).forEach(function (key) { keys[key] = true; });
+    Object.keys(rb.books).forEach(function (key) { keys[key] = true; });
+    var latestBook = '';
+    var latestAt = '';
+    Object.keys(keys).sort().forEach(function (key) {
+      var ca = ra.books[key];
+      var cb = rb.books[key];
+      var pick = null;
+      if (!ca) pick = cb;
+      else if (!cb) pick = ca;
+      else if (String(ca.updatedAt || '') >= String(cb.updatedAt || '')) pick = ca;
+      else pick = cb;
+      out.books[key] = pick;
+      var at = pick && pick.updatedAt ? pick.updatedAt : '';
+      if (!latestBook || at > latestAt) { latestBook = key; latestAt = at; }
+    });
+    out.lastBook = latestBook;
+    out.updatedAt = latestAt;
+    return out;
+  }
+
+  function captureReadingPosition() {
+    if (!state.book || !state.units.length || !state.unitChapters.length) return null;
+    var unit = state.units[state.unitIndex];
+    if (!unit || !unit.file) return null;
+    var spans = els.prose.querySelectorAll('.tts-sentence');
+    var stageRect = els.stage.getBoundingClientRect();
+    var index = 0;
+    var found = false;
+    for (var i = 0; i < spans.length; i++) {
+      var rect = spans[i].getBoundingClientRect();
+      if (rect.bottom > stageRect.top + 4) {
+        index = Number(spans[i].dataset.ttsIndex) || 0;
+        found = true;
+        break;
+      }
+    }
+    if (!found && spans.length) index = Number(spans[spans.length - 1].dataset.ttsIndex) || 0;
+    var maxScroll = Math.max(0, els.stage.scrollHeight - els.stage.clientHeight);
+    var ratio = maxScroll > 0 ? Math.max(0, Math.min(1, els.stage.scrollTop / maxScroll)) : 0;
+    var chapter = state.unitChapters[state.subIndex] || {};
+    return {
+      book: state.book.title,
+      chapterPath: String(unit.file.path || ''),
+      chapterFile: String(unit.file.name || ''),
+      chapterTitle: String(chapter.title || unit.displayTitle || ''),
+      chapterSha: String(unit.file.sha || '').toLowerCase(),
+      subIndex: Math.max(0, Number(state.subIndex) || 0),
+      sentenceIndex: index,
+      ratio: Math.round(ratio * 10000) / 10000,
+      updatedAt: new Date().toISOString()
+    };
+  }
+
   function saveProgress() {
-    if (!state.book) return;
-    writeJson(LS_PROGRESS, { book: state.book.title, unitIndex: state.unitIndex, subIndex: state.subIndex });
+    if (!state.auth || !state.auth.readerId) return;
+    var position = captureReadingPosition();
+    if (!position) return;
+    var progress = readLocalProgress();
+    var existing = progress.books[position.book];
+    if (existing && String(existing.updatedAt || '') > String(position.updatedAt || '')) return;
+    progress.books[position.book] = position;
+    progress.lastBook = position.book;
+    progress.updatedAt = position.updatedAt;
+    writeLocalProgress(progress);
+    progressPending = true;
+    scheduleProgressSync();
+    renderContinueButton();
+  }
+
+  function restoreReadingPosition(record) {
+    if (!record || !state.book || !state.unitChapters.length) return;
+    var unit = state.units[state.unitIndex];
+    var currentSha = String((unit && unit.file && unit.file.sha) || '').toLowerCase();
+    var sameVersion = String(record.chapterSha || '').toLowerCase() === currentSha;
+    var spans = els.prose.querySelectorAll('.tts-sentence');
+    var target = null;
+    if (sameVersion) {
+      var idx = Number(record.sentenceIndex);
+      if (Number.isFinite(idx) && idx >= 0 && idx < spans.length) target = spans[idx];
+    }
+    var stageRect = els.stage.getBoundingClientRect();
+    if (target) {
+      var rect = target.getBoundingClientRect();
+      els.stage.scrollTop = Math.max(0, els.stage.scrollTop + rect.top - stageRect.top - 6);
+    } else {
+      var ratio = Math.max(0, Math.min(1, Number(record.ratio) || 0));
+      var maxScroll = Math.max(0, els.stage.scrollHeight - els.stage.clientHeight);
+      els.stage.scrollTop = ratio * maxScroll;
+    }
+    state.lastStageScrollTop = els.stage.scrollTop;
+  }
+
+  function renderContinueButton() {
+    var btn = els.continueBtn;
+    var sub = els.continueSub;
+    if (!btn || !sub) return;
+    var progress = readLocalProgress();
+    var record = progress.lastBook ? progress.books[progress.lastBook] : null;
+    var book = record ? state.books.find(function (b) { return b.title === record.book; }) : null;
+    if (!record || !book) {
+      btn.classList.add('is-hidden');
+      return;
+    }
+    var units = bookUnits(book);
+    var exists = units.some(function (unit) { return unit && unit.file && unit.file.path === record.chapterPath; });
+    if (!exists) {
+      btn.classList.add('is-hidden');
+      return;
+    }
+    sub.textContent = '《' + record.book + '》 · ' + (record.chapterTitle || record.chapterFile || '上次读到的章节');
+    btn.classList.remove('is-hidden');
+  }
+
+  function resumeLastReading() {
+    var progress = readLocalProgress();
+    var record = progress.lastBook ? progress.books[progress.lastBook] : null;
+    if (!record) {
+      renderContinueButton();
+      return;
+    }
+    var book = state.books.find(function (b) { return b.title === record.book; });
+    if (!book) {
+      toast('上次阅读的书暂时找不到');
+      renderContinueButton();
+      return;
+    }
+    var units = bookUnits(book);
+    var index = -1;
+    for (var i = 0; i < units.length; i++) {
+      if (units[i].file && units[i].file.path === record.chapterPath) { index = i; break; }
+    }
+    if (index < 0) {
+      for (var j = 0; j < units.length; j++) {
+        if (units[j].file && units[j].file.name === record.chapterFile) { index = j; break; }
+      }
+    }
+    if (index < 0) {
+      toast('上次阅读的章节已更新，请从目录里重新选择');
+      renderContinueButton();
+      return;
+    }
+    openBookUnit(book.title, index, { subIndex: record.subIndex, resume: record });
+  }
+
+  function scheduleProgressSync(delay = 2500) {
+    if (!progressPending) return;
+    if (progressTimer) clearTimeout(progressTimer);
+    progressTimer = setTimeout(function () {
+      progressTimer = null;
+      syncProgress();
+    }, delay);
+  }
+
+  async function syncProgress(options = {}) {
+    if (!state.auth || !state.auth.readerId || !progressPending) return;
+    if (progressSyncing) {
+      progressNeedsFlush = true;
+      return;
+    }
+    progressSyncing = true;
+    progressNeedsFlush = false;
+    var readerId = state.auth.readerId;
+    var encodedId = encodeURIComponent(readerId);
+    try {
+      var uploaded = false;
+      for (var attempt = 0; attempt < 3 && !uploaded; attempt++) {
+        var before = readLocalProgress();
+        var beforeJson = JSON.stringify(before);
+        var getRes = await feedbackApi('/contents/progress/' + encodedId + '.json?ref=main', { keepalive: options.keepalive });
+        var sha = null;
+        var remote = null;
+        if (getRes.status === 200) {
+          var data = await getRes.json();
+          sha = data.sha || null;
+          try { remote = JSON.parse(base64ToUtf8(data.content)); } catch (_) { remote = null; }
+        } else if (getRes.status !== 404) {
+          throw new Error('progress read failed ' + getRes.status);
+        }
+        var current = readLocalProgress();
+        var merged = mergeProgressRecords(remote, current);
+        merged.readerId = readerId;
+        merged.version = 1;
+        var body = {
+          message: 'progress: update reader ' + readerId,
+          content: toBase64Utf8(JSON.stringify(merged, null, 2)),
+          branch: 'main'
+        };
+        if (sha) body.sha = sha;
+        var putRes = await feedbackApi('/contents/progress/' + encodedId + '.json', { method: 'PUT', body: body, keepalive: options.keepalive });
+        if (putRes.status === 409 || putRes.status === 422) continue;
+        if (!putRes.ok) throw new Error('progress write failed ' + putRes.status);
+        var after = readLocalProgress();
+        if (JSON.stringify(after) === beforeJson) {
+          writeLocalProgress(mergeProgressRecords(merged, after));
+          progressPending = false;
+        } else {
+          progressPending = true;
+          progressNeedsFlush = true;
+        }
+        uploaded = true;
+      }
+      if (!uploaded) throw new Error('progress conflict');
+    } catch (_) {
+      progressPending = true;
+      if (!progressTimer) {
+        progressTimer = setTimeout(function () { progressTimer = null; syncProgress(); }, 30000);
+      }
+    } finally {
+      progressSyncing = false;
+      if (progressNeedsFlush && progressPending) {
+        progressNeedsFlush = false;
+        scheduleProgressSync(500);
+      }
+    }
+  }
+
+  async function loadCloudProgress() {
+    if (!state.auth || !state.auth.readerId) return;
+    var readerId = state.auth.readerId;
+    var encodedId = encodeURIComponent(readerId);
+    try {
+      var res = await feedbackApi('/contents/progress/' + encodedId + '.json?ref=main');
+      var remote = null;
+      if (res.status === 200) {
+        var data = await res.json();
+        try { remote = JSON.parse(base64ToUtf8(data.content)); } catch (_) { remote = null; }
+      } else if (res.status !== 404) {
+        return;
+      }
+      var local = readLocalProgress();
+      var remoteNorm = normalizeProgressRecord(remote, readerId);
+      var merged = mergeProgressRecords(remoteNorm, local);
+      writeLocalProgress(merged);
+      if (JSON.stringify(normalizeProgressRecord(merged, readerId)) !== JSON.stringify(remoteNorm)) {
+        progressPending = true;
+        scheduleProgressSync(500);
+      }
+      renderContinueButton();
+    } catch (_) {}
   }
   async function goChapter(delta) {
     if (!state.book || !state.units.length || !state.unitChapters.length) return;
@@ -4548,6 +4860,7 @@
       els.feedbackTokenEye.textContent = show ? '隐藏' : '显示';
     });
     els.refreshBtn.addEventListener('click', () => loadBooks());
+    if (els.continueBtn) els.continueBtn.addEventListener('click', resumeLastReading);
     els.fontBtn.addEventListener('click', openSettings);
     els.themeBtn.addEventListener('click', cycleTheme);
     els.searchBtn.addEventListener('click', openSearch);
@@ -4571,32 +4884,41 @@
     }
     window.addEventListener('beforeunload', () => {
       if (state.book && state.ttsSentences.length) saveTtsPosition(ttsState.currentIndex);
+      saveProgress();
+      syncProgress({ keepalive: true });
       flushAnnotations({ keepalive: true });
       flushActivity({ keepalive: true });
     });
     window.addEventListener('pagehide', () => {
+      saveProgress();
+      syncProgress({ keepalive: true });
       flushAnnotations({ keepalive: true });
       flushActivity({ keepalive: true });
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden' && state.book && state.ttsSentences.length) {
         saveTtsPosition(ttsState.currentIndex);
+        saveProgress();
+        syncProgress({ keepalive: true });
         flushAnnotations({ keepalive: true });
         flushActivity({ keepalive: true });
       }
       if (document.visibilityState === 'visible') {
         setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
         if (hasDirtyAnnotations()) scheduleAnnotationAutoFlush(500);
+        loadCloudProgress();
       }
     });
     window.addEventListener('focus', () => {
       setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
     });
-    window.addEventListener('online', () => { flushAnnotations(); flushActivity(); });
+    window.addEventListener('online', () => { flushAnnotations(); flushActivity(); syncProgress(); });
     els.stage.addEventListener('scroll', () => {
       const top = els.stage.scrollTop;
       const previous = state.lastStageScrollTop;
       state.lastStageScrollTop = top;
+      if (progressScrollTimer) clearTimeout(progressScrollTimer);
+      progressScrollTimer = setTimeout(() => { progressScrollTimer = null; saveProgress(); }, 450);
       if (ttsState.playing) {
         showFloatingControls();
         return;
