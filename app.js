@@ -2282,13 +2282,15 @@
       result.push({
         scope: 'sentence', book: item.book, chapterPath: item.chapterPath,
         chapterTitle: item.chapterTitle || '', version,
+        readerId: state.auth && state.auth.readerId ? state.auth.readerId : '',
         subIndex: Number(item.subIndex) || 0, sentenceIndex: Number(item.sentenceIndex) || 0,
         text: item.text || '', labels: [], comment: '',
         isCurrent: !currentVersion || !version || currentVersion === version,
         chapterUpdated: !!(currentVersion && version && currentVersion !== version),
         updatedAt: item.statusUpdatedAt || item.updatedAt || '',
         status: item.status && ADOPTION_STATUS[item.status] ? item.status : 'pending',
-        authorState: true
+        authorState: true,
+        settled: true
       });
     });
     return result;
@@ -2480,49 +2482,11 @@
     });
   }
 
-  function appendAuthorOnlySettled(body, list, focus) {
-    if (!isAuthor() || !authorStateCache.data) return;
-    const sentenceKeys = {};
-    (list || []).forEach((item) => {
-      if (item.scope !== 'sentence') return;
-      sentenceKeys[item.book + '|' + item.chapterPath + '|' + String(item.version || '').toLowerCase() + '|' +
-        (Number(item.subIndex) || 0) + '|' + (Number(item.sentenceIndex) || 0)] = true;
-    });
-    const items = Object.keys(authorStateCache.data.items || {}).map((key) => authorStateCache.data.items[key]).filter((item) => {
-      if (!item || !item.settled) return false;
-      if (focus) {
-        if (item.book !== focus.book.title || item.chapterPath !== focus.unit.file.path) return false;
-        if (String(item.chapterSha || '').toLowerCase() !== String(focus.unit.file.sha || '').toLowerCase()) return false;
-      }
-      const key = item.book + '|' + item.chapterPath + '|' + String(item.chapterSha || '').toLowerCase() + '|' +
-        (Number(item.subIndex) || 0) + '|' + (Number(item.sentenceIndex) || 0);
-      return !sentenceKeys[key];
-    });
-    if (!items.length) return;
-    body.appendChild(makeEl('div', 'contrib-section-title', '改法已定（仅作者）'));
-    items.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
-    items.slice(0, 40).forEach((item) => {
-      const card = makeEl('div', 'contrib-item author-settled-only');
-      const head = makeEl('div', 'contrib-item-head');
-      head.appendChild(makeEl('span', 'settled-chip', '改法已定'));
-      const settledStatus = ADOPTION_STATUS[item.status] ? item.status : 'pending';
-      head.appendChild(makeEl('span', 'contrib-status status-' + settledStatus, ADOPTION_STATUS[settledStatus]));
-      head.appendChild(makeEl('span', 'contrib-scope', '仅作者'));
-      card.appendChild(head);
-      card.appendChild(makeEl('div', 'contrib-item-text', item.text || ''));
-      const meta = [
-        '《' + item.book + '》' + (item.chapterTitle || ''),
-        item.updatedAt ? formatContributionTime(item.updatedAt) : ''
-      ].filter(Boolean);
-      card.appendChild(makeEl('div', 'contrib-item-meta', meta.join(' · ')));
-      body.appendChild(card);
-    });
-  }
-
   function renderContributionDialog(body, list, data, author, focus) {
     body.replaceChildren();
     const settledSummaryItems = author ? buildAuthorSettledSummaryItems(data, focus) : [];
-    const summary = summarizeContributions(author ? list.concat(settledSummaryItems) : list);
+    const combinedList = author ? list.concat(settledSummaryItems) : list;
+    const summary = summarizeContributions(combinedList);
     const scopeNote = focus
       ? (author ? '本章当前版本的读者意见与改法已定' : '本章当前版本的读者意见')
       : (author ? '全部读者、全部书、全部版本的贡献与改法已定' : '只显示你自己的贡献');
@@ -2530,40 +2494,41 @@
     appendContributionSummary(body, summary);
     if (!author) appendMilestones(body, summary);
     if (!author) appendBookGroups(body, list, data);
-    if (author) appendAuthorOnlySettled(body, list, focus || null);
     if (focus) {
-      body.appendChild(makeEl('div', 'contrib-section-title', '本章读者意见（' + list.length + ' 条）'));
-      appendContributionList(body, list, data, { limit: 80 });
+      body.appendChild(makeEl('div', 'contrib-section-title', '本章意见（' + combinedList.length + ' 条）'));
+      appendContributionList(body, combinedList, data, { limit: 80 });
       return;
     }
-    if (!list.length) {
+    if (!combinedList.length) {
       body.appendChild(makeEl('p', 'contrib-note', author ? '还没有读者贡献。' : '你还没有留下意见。'));
       return;
     }
     if (author) {
-      body.appendChild(makeEl('div', 'contrib-section-title', '读者贡献概览'));
-      const byReader = {};
-      list.forEach((item) => {
-        if (!byReader[item.readerId]) byReader[item.readerId] = [];
-        byReader[item.readerId].push(item);
-      });
-      const readerIds = Object.keys(byReader).sort((a, b) =>
-        String(readerDisplayName(data, a)).localeCompare(String(readerDisplayName(data, b)), 'zh-CN'));
-      readerIds.forEach((readerId) => {
-        const items = byReader[readerId];
-        const s = summarizeContributions(items);
-        const card = makeEl('div', 'contrib-reader');
-        card.appendChild(makeEl('div', 'contrib-reader-name', readerDisplayName(data, readerId)));
-        card.appendChild(makeEl('div', 'contrib-reader-stat',
-          s.total + ' 条意见（句级 ' + s.sentence + ' · 章级 ' + s.chapter + '）· 已采纳 ' + s.status.adopted +
-          ' · 部分采纳 ' + s.status.partial + ' · 未采纳 ' + s.status.rejected + ' · 待处理 ' + s.status.pending +
-          ' · 覆盖 ' + s.coveredChapters + ' 章 · 已更新 ' + s.updatedChapters + ' 章'));
-        const bookNames = Array.from(new Set(items.map((item) => item.book)));
-        card.appendChild(makeEl('div', 'contrib-reader-books', '参与：《' + bookNames.join('》《') + '》'));
-        body.appendChild(card);
-      });
+      if (list.length) {
+        body.appendChild(makeEl('div', 'contrib-section-title', '读者贡献概览'));
+        const byReader = {};
+        list.forEach((item) => {
+          if (!byReader[item.readerId]) byReader[item.readerId] = [];
+          byReader[item.readerId].push(item);
+        });
+        const readerIds = Object.keys(byReader).sort((a, b) =>
+          String(readerDisplayName(data, a)).localeCompare(String(readerDisplayName(data, b)), 'zh-CN'));
+        readerIds.forEach((readerId) => {
+          const items = byReader[readerId];
+          const s = summarizeContributions(items);
+          const card = makeEl('div', 'contrib-reader');
+          card.appendChild(makeEl('div', 'contrib-reader-name', readerDisplayName(data, readerId)));
+          card.appendChild(makeEl('div', 'contrib-reader-stat',
+            s.total + ' 条意见（句级 ' + s.sentence + ' · 章级 ' + s.chapter + '）· 已采纳 ' + s.status.adopted +
+            ' · 部分采纳 ' + s.status.partial + ' · 未采纳 ' + s.status.rejected + ' · 待处理 ' + s.status.pending +
+            ' · 覆盖 ' + s.coveredChapters + ' 章 · 已更新 ' + s.updatedChapters + ' 章'));
+          const bookNames = Array.from(new Set(items.map((item) => item.book)));
+          card.appendChild(makeEl('div', 'contrib-reader-books', '参与：《' + bookNames.join('》《') + '》'));
+          body.appendChild(card);
+        });
+      }
       body.appendChild(makeEl('div', 'contrib-section-title', '最近贡献'));
-      appendContributionList(body, list, data, { limit: 30 });
+      appendContributionList(body, combinedList, data, { limit: 30 });
     } else {
       appendContributionList(body, list, data, { limit: 60 });
     }
