@@ -66,7 +66,7 @@
     'authView', 'authForm', 'tokenInput', 'tokenEye', 'feedbackTokenInput', 'feedbackTokenEye',
     'authBrandNote', 'authTitle', 'shelfBrandNote',
     'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'refreshBtn',
-    'configBtn', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
+    'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
     'stage', 'welcome', 'welcomeTitle', 'welcomeText', 'pickBookBtn', 'reader',
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
@@ -1433,8 +1433,8 @@
     const existing = item;
     if (!item) item = ensureAnnotationItem(entry, span, sentenceIndex);
     const labels = annotationLabelsOf(item);
-    const has = labels.indexOf(labelId) !== -1;
-    item.labels = has ? labels.filter((id) => id !== labelId) : labels.concat([labelId]);
+    const has = labels[0] === labelId;
+    item.labels = has ? [] : [labelId];
     item.chapterTitle = (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || item.chapterTitle;
     item.chapterSha = annotationChapterSha();
     if (!hasAnnotationContent(item)) {
@@ -1536,13 +1536,13 @@
     title.textContent = existing ? '修改这句话的反馈' : '这句话哪里不对？';
     const sub = document.createElement('p');
     sub.className = 'annotation-sheet-sub';
-    sub.textContent = '可以多选问题标签；也可以只写评语，不选标签。';
+    sub.textContent = '问题标签单选，也可以不选；还可以只写评语。';
     const list = document.createElement('div');
     list.className = 'annotation-label-list';
     ANNOTATION_LABELS.forEach((label) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'annotation-label-btn label-' + label.id + (currentLabels.indexOf(label.id) !== -1 ? ' selected' : '');
+      button.className = 'annotation-label-btn label-' + label.id + (currentLabels[0] === label.id ? ' selected' : '');
       const name = document.createElement('span');
       name.textContent = label.name;
       const desc = document.createElement('em');
@@ -2180,10 +2180,13 @@
       if (newEntry.deleted) delete newEntry.deleted[key];
       const existing = newEntry.annotations.find((old) => annotationKeyOf(old) === key);
       if (existing) {
-        const labels = Array.from(new Set(annotationLabelsOf(existing).concat(annotationLabelsOf(item))));
+        const existingLabels = annotationLabelsOf(existing);
+        const itemLabels = annotationLabelsOf(item);
         const existingTime = Date.parse(existing.updatedAt || existing.markedAt || '') || 0;
         const itemTime = Date.parse(item.updatedAt || item.markedAt || '') || 0;
-        existing.labels = labels;
+        let mergedLabel = existingLabels[0] || '';
+        if (itemLabels.length && (itemTime >= existingTime || !mergedLabel)) mergedLabel = itemLabels[0];
+        existing.labels = mergedLabel ? [mergedLabel] : [];
         if (itemTime >= existingTime) existing.comment = annotationCommentOf(item);
         if (item.markedAt && (!existing.markedAt || String(item.markedAt) < String(existing.markedAt))) existing.markedAt = item.markedAt;
         existing.updatedAt = item.updatedAt || existing.updatedAt;
@@ -4041,7 +4044,7 @@
       annotationTitle.textContent = '圈注';
       const annotationNote = document.createElement('p');
       annotationNote.className = 'token-info';
-      annotationNote.textContent = '长按句子（电脑上也可右键）选择标签圈注，必须选一个标签；点当前标签可取消。换章时会同步给送书人。';
+      annotationNote.textContent = '长按句子（电脑上也可右键）选择问题标签，单选或不选；点已选标签可取消。换章时会同步给送书人。';
       const annotationStatus = document.createElement('p');
       annotationStatus.className = 'token-info';
       annotationStatus.textContent = getFeedbackToken() ? '圈注同步：已就绪' : '圈注同步：尚未配置';
@@ -4185,7 +4188,6 @@
       els.feedbackTokenEye.textContent = show ? '隐藏' : '显示';
     });
     els.refreshBtn.addEventListener('click', () => loadBooks());
-    els.configBtn.addEventListener('click', openSettings);
     els.fontBtn.addEventListener('click', openSettings);
     els.themeBtn.addEventListener('click', cycleTheme);
     els.searchBtn.addEventListener('click', openSearch);
