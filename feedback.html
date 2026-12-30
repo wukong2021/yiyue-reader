@@ -337,7 +337,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231g">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231h">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -596,14 +596,32 @@
       return adoptionStatusOf(comment.readerId, group.book, group.chapterPath, version || '', 0, -1, 'chapter') === 'pending';
     });
   }
-  function groupPendingCount(group) {
+  function chapterPendingBreakdown(group) {
     var version = group.currentVersion || '';
-    var count = 0;
+    var pendingContributions = 0;
+    var authorOnlySettled = 0;
+    var settledTotal = 0;
     (group.currentSentences || []).forEach(function (sentence) {
-      count += pendingSentenceReaderIds(group, sentence, version).length;
+      var pending = pendingSentenceReaderIds(group, sentence, version);
+      pendingContributions += pending.length;
+      var settled = isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+      if (settled) {
+        settledTotal++;
+        if (!pending.length) authorOnlySettled++;
+      }
     });
-    count += pendingChapterComments(group, version).length;
-    return count;
+    var pendingComments = pendingChapterComments(group, version).length;
+    pendingContributions += pendingComments;
+    return {
+      pendingContributions: pendingContributions,
+      pendingComments: pendingComments,
+      authorOnlySettled: authorOnlySettled,
+      settledTotal: settledTotal,
+      pendingTotal: pendingContributions + authorOnlySettled
+    };
+  }
+  function groupPendingCount(group) {
+    return chapterPendingBreakdown(group).pendingTotal;
   }
   function pendingLabelStats(group) {
     var stats = {};
@@ -1403,7 +1421,12 @@
       group.currentChapterComments = collectChapterComments(group.currentFiles);
       group.currentChapterCommentCount = countChapterComments(group.currentFiles);
       group.currentReaderIds = collectReaderIds(group.currentFiles);
-      group.currentPendingCount = groupPendingCount(group);
+      var pendingBreakdown = chapterPendingBreakdown(group);
+      group.currentPendingContributionCount = pendingBreakdown.pendingContributions;
+      group.currentPendingChapterCommentCount = pendingBreakdown.pendingComments;
+      group.currentAuthorOnlySettledCount = pendingBreakdown.authorOnlySettled;
+      group.currentSettledCount = pendingBreakdown.settledTotal;
+      group.currentPendingCount = pendingBreakdown.pendingTotal;
       group.latestAt = latestActivityOf(group.files);
       group.historyVersions = [];
       var byVersion = {};
@@ -1742,17 +1765,18 @@
     meta.className = 'review-meta';
     var totalItems = group.currentNoteCount + group.currentChapterCommentCount;
     var pendingItems = group.currentPendingCount || 0;
-    var processedItems = Math.max(0, totalItems - pendingItems);
+    var processedItems = Math.max(0, totalItems - (group.currentPendingContributionCount || 0));
     var metaParts = [
       '当前版本 ' + versionShort(group.currentVersion),
       group.currentNoteCount + ' 条句级意见',
       group.currentChapterCommentCount + ' 条章级评语',
-      '待处理 ' + pendingItems + ' 条',
+      '待处理 ' + pendingItems + ' 项',
       '已处理 ' + processedItems + ' 条',
       group.currentReaderIds.length + ' 位读者'
     ];
+    if (group.currentSettledCount) metaParts.push('其中改法已定 ' + group.currentSettledCount + ' 处');
     if (group.currentUpdatedAt) metaParts.push('更新于 ' + formatTime(group.currentUpdatedAt));
-    if (group.currentNoteCount === 0 && group.currentChapterCommentCount === 0) metaParts.push('当前版本暂无反馈');
+    if (group.currentNoteCount === 0 && group.currentChapterCommentCount === 0 && !group.currentSettledCount) metaParts.push('当前版本暂无反馈');
     if (group.historyNoteCount || group.legacyChapterComments.length) metaParts.push('历史版本 ' + (group.historyNoteCount + group.legacyChapterComments.length) + ' 条');
     meta.textContent = metaParts.join(' · ');
     if (group.versionInferred) {
@@ -1890,7 +1914,7 @@
       var matchingComments = filterChapterComments(group.currentChapterComments, group);
       if (activeFilters) {
         if (currentSentences.length || matchingComments.length) visible.push({ group: group, sentences: currentSentences, chapterMatched: chapterMatched });
-      } else if (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0 || group.historyNoteCount > 0 || group.legacyChapterComments.length > 0) {
+      } else if (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0 || group.currentSettledCount > 0 || group.historyNoteCount > 0 || group.legacyChapterComments.length > 0) {
         visible.push({ group: group, sentences: null, chapterMatched: chapterMatched });
       }
     });
@@ -1933,6 +1957,12 @@
       pendingSentences.push({ sentence: sentence, pending: pending });
       pending.forEach(function (id) { pendingReaderSet[id] = true; });
     });
+    var pendingSentenceKeys = {};
+    pendingSentences.forEach(function (entry) { pendingSentenceKeys[entry.sentence.key] = true; });
+    var authorOnlySettled = (group.currentSentences || []).filter(function (sentence) {
+      if (pendingSentenceKeys[sentence.key]) return false;
+      return isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+    });
     var pendingComments = pendingChapterComments(group, version);
     pendingComments.forEach(function (comment) { pendingReaderSet[comment.readerId] = true; });
     var readerIds = Object.keys(pendingReaderSet);
@@ -1951,10 +1981,12 @@
     if (group.currentUpdatedAt) lines.push('- 版本更新时间：' + formatTime(group.currentUpdatedAt));
     lines.push('- 句级意见（待处理）：' + pendingSentenceCount + ' 条');
     lines.push('- 章级评语（待处理）：' + pendingComments.length + ' 条');
+    if (authorOnlySettled.length) lines.push('- 改法已定（仅作者、待处理）：' + authorOnlySettled.length + ' 处');
     lines.push('- 已处理（不进本包）：' + processedItems + ' 条');
     lines.push('- 参与读者：' + (readerIds.length ? readerText : '0 位'));
     lines.push('- 标签统计（仅待处理）：' + statLine);
     lines.push('');
+    if (pendingSentences.length) {
     lines.push('### 逐句意见（按正文顺序）');
     lines.push('');
     pendingSentences.forEach(function (entry, sentenceNo) {
@@ -1985,6 +2017,19 @@
       if (times.length) lines.push('- 时间：' + times.join('，'));
       lines.push('');
     });
+    }
+    if (authorOnlySettled.length) {
+      lines.push('### 仅作者改法已定（待处理）');
+      lines.push('');
+      authorOnlySettled.forEach(function (sentence, sentenceNo) {
+        lines.push('#### ' + (sentenceNo + 1) + '. 原句');
+        lines.push('');
+        lines.push(markdownQuote(sentence.text || ''));
+        lines.push('');
+        lines.push('- 改法已定：作者已定（DSH 先问清作者的具体改法，不要自行替作者决定）');
+        lines.push('');
+      });
+    }
     if (pendingComments.length) {
       lines.push('### 章级评语（章尾，针对整章）');
       lines.push('');
@@ -2065,7 +2110,6 @@
     usable.forEach(function (group) {
       var version = group.currentVersion || '';
       (group.currentSentences || []).forEach(function (sentence) {
-        if (!pendingSentenceReaderIds(group, sentence, version).length) return;
         if (!isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)) return;
         settledItems.push({ group: group, sentence: sentence });
       });
