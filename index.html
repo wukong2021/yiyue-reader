@@ -10,12 +10,38 @@
 <meta name="description" content="梅笺，私人书房。">
 <title>梅笺 · 私人书房</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23a85d70'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%23fff' font-family='serif'%3E%E6%A2%85%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=20261231m">
+<link rel="stylesheet" href="style.css?v=20261231n">
+<style>
+  #bootLoader{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg,#f7f4ed);color:var(--ink,#2d2922);font-family:"Noto Serif SC","Source Han Serif SC","Songti SC",STSong,"SimSun",system-ui,sans-serif}
+  #bootLoader.is-hidden{display:none!important}
+  .boot-loader-inner{text-align:center;max-width:320px}
+  .boot-loader-brand{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:22px}
+  .boot-loader-mark{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:var(--accent,#a85d70);color:var(--accent-ink,#fff);font-size:25px;font-weight:700;box-shadow:0 8px 22px rgba(50,40,25,.14)}
+  .boot-loader-brand strong{display:block;font-size:21px;letter-spacing:.1em;line-height:1.2}
+  .boot-loader-brand small{display:block;font-size:10px;letter-spacing:.22em;color:var(--muted,#847c6e);margin-top:4px}
+  .boot-loader-spinner{width:28px;height:28px;border-radius:50%;border:2px solid var(--line,rgba(70,58,40,.14));border-top-color:var(--accent,#a85d70);animation:boot-spin .85s linear infinite;margin:0 auto 14px}
+  @keyframes boot-spin{to{transform:rotate(360deg)}}
+  .boot-loader-title{font-size:16px;font-weight:600;letter-spacing:.04em;margin:0 0 8px}
+  .boot-loader-note{font-size:12.5px;color:var(--muted,#847c6e);margin:0;line-height:1.8}
+  @media (prefers-reduced-motion: reduce){.boot-loader-spinner{animation:none}}
+</style>
 </head>
 <body data-theme="day">
 
+<div class="boot-loader" id="bootLoader" role="status" aria-live="polite">
+  <div class="boot-loader-inner">
+    <div class="boot-loader-brand">
+      <span class="boot-loader-mark">梅</span>
+      <span><strong>梅笺</strong><small>私人书房</small></span>
+    </div>
+    <div class="boot-loader-spinner" aria-hidden="true"></div>
+    <p class="boot-loader-title">正在打开书房…</p>
+    <p class="boot-loader-note">请稍候，第一次打开会稍慢一些</p>
+  </div>
+</div>
+
 <!-- 首次进入：输入阅读凭证 -->
-<section class="auth" id="authView">
+<section class="auth is-hidden" id="authView" hidden>
   <div class="auth-card">
     <div class="brand auth-brand">
       <span class="brand-mark">梅</span>
@@ -45,7 +71,7 @@
 </section>
 
 <!-- 主界面 -->
-<div class="app is-hidden" id="app">
+<div class="app is-hidden" id="app" hidden>
 
   <div class="scrim is-hidden" id="scrim"></div>
 
@@ -153,6 +179,6 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script src="fflate.min.js"></script>
-<script src="app.js?v=20261231m"></script>
+<script src="app.js?v=20261231n"></script>
 </body>
 </html>

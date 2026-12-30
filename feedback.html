@@ -226,6 +226,17 @@
   .status-adopted { color: #237f74; } .status-partial { color: #3f6fa8; } .status-rejected { color: #8b7479; } .status-pending { color: #b36b12; }
   #copyDashBtn.copied { color: #237f74; border-color: currentColor; }
   #copyDashBtn.copy-failed { color: #b3402f; border-color: currentColor; }
+  .boot-loader { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(900px 520px at 8% -8%, rgba(168,93,112,.12), transparent 60%), var(--bg); color: var(--ink); }
+  .boot-loader-inner { text-align: center; max-width: 320px; }
+  .boot-loader-brand { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 22px; }
+  .boot-loader-brand .mark { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; font-size: 25px; margin: 0; }
+  .boot-loader-brand strong { display: block; font-size: 21px; letter-spacing: .1em; line-height: 1.2; }
+  .boot-loader-brand small { display: block; font-size: 10px; letter-spacing: .22em; color: var(--muted); margin-top: 4px; font-weight: 400; }
+  .boot-loader-spinner { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: boot-spin .85s linear infinite; margin: 0 auto 14px; }
+  @keyframes boot-spin { to { transform: rotate(360deg); } }
+  .boot-loader-title { font-size: 16px; font-weight: 600; letter-spacing: .04em; margin: 0 0 8px; }
+  .boot-loader-note { font-size: 12.5px; color: var(--muted); margin: 0; line-height: 1.8; }
+  @media (prefers-reduced-motion: reduce) { .boot-loader-spinner { animation: none; } }
   @media (max-width: 520px) {
     .wrap { padding: 20px 14px 48px; }
     h1 { font-size: 22px; }
@@ -236,13 +247,24 @@
 </style>
 </head>
 <body>
+<div class="boot-loader" id="bootLoader" role="status" aria-live="polite">
+  <div class="boot-loader-inner">
+    <div class="boot-loader-brand">
+      <span class="mark">梅</span>
+      <span><strong>梅笺</strong><small>圈注回执</small></span>
+    </div>
+    <div class="boot-loader-spinner" aria-hidden="true"></div>
+    <p class="boot-loader-title">正在打开圈注回执…</p>
+    <p class="boot-loader-note">请稍候，第一次打开会稍慢一些</p>
+  </div>
+</div>
 <div class="wrap">
   <div class="brand">
     <span class="mark">梅</span>
     <span class="brand-title">梅笺<em>圈注回执</em></span>
   </div>
 
-  <section class="card auth-card" id="authCard">
+  <section class="card auth-card hidden" id="authCard">
     <label for="tokenInput">回执查看凭证</label>
     <input id="tokenInput" type="password" autocomplete="off" placeholder="输入回执仓库的凭证">
     <div style="margin-top: 12px;"><button id="loginBtn" type="button">查看圈注</button></div>
@@ -337,7 +359,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231m">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231n">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -369,6 +391,7 @@
   var ADOPTION_ORDER = ['adopted', 'partial', 'rejected', 'pending'];
   var $ = function (id) { return document.getElementById(id); };
   var tokenInput = $('tokenInput');
+  var bootLoader = $('bootLoader');
   var authCard = $('authCard');
   var authError = $('authError');
   var content = $('content');
@@ -410,6 +433,13 @@
     includeNames: true
   };
   var registrationCode = '';
+
+  function showBootLoader() {
+    if (bootLoader) bootLoader.classList.remove('hidden');
+  }
+  function hideBootLoader() {
+    if (bootLoader) bootLoader.classList.add('hidden');
+  }
 
   function getToken() {
     try { return localStorage.getItem(KEY) || ''; } catch (_) { return ''; }
@@ -456,6 +486,7 @@
     tokenInput.value = '';
     loginBtn.disabled = false;
     loginBtn.textContent = '查看圈注';
+    hideBootLoader();
   }
   function consumeHash() {
     try {
@@ -3345,13 +3376,17 @@
     loginBtn.textContent = '验证中…';
     setToken(token);
     authError.classList.add('hidden');
+    showBootLoader();
     Promise.all([api(''), vaultApi('')]).then(function () {
       authCard.classList.add('hidden');
       content.classList.remove('hidden');
-      loadAll();
+      return loadAll();
+    }).then(function () {
+      hideBootLoader();
     }).catch(function () {
       clearToken();
       showAuth('凭证无效，或没有同时访问 my-novel-feedback 和 my-novel-vault 的权限。');
+      hideBootLoader();
     });
   });
   $('refreshBtn').addEventListener('click', loadAll);
@@ -3456,9 +3491,10 @@
   if (getToken()) {
     authCard.classList.add('hidden');
     content.classList.remove('hidden');
-    loadAll();
+    loadAll().then(hideBootLoader, hideBootLoader);
   } else {
     showAuth('');
+    hideBootLoader();
   }
 })();
 </script>

@@ -66,7 +66,7 @@
     'authView', 'authForm', 'tokenInput', 'tokenEye', 'feedbackTokenInput', 'feedbackTokenEye',
     'authBrandNote', 'authTitle', 'shelfBrandNote',
     'authError', 'authSubmit', 'app', 'scrim', 'shelf', 'refreshBtn',
-    'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
+    'bootLoader', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
     'stage', 'welcome', 'welcomeTitle', 'welcomeText', 'pickBookBtn', 'reader',
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
@@ -326,10 +326,23 @@
     els.statusDot.className = kind || '';
   }
 
+  function showBootLoader() {
+    if (!els.bootLoader) return;
+    els.bootLoader.hidden = false;
+    els.bootLoader.classList.remove('is-hidden');
+  }
+  function hideBootLoader() {
+    if (!els.bootLoader) return;
+    els.bootLoader.classList.add('is-hidden');
+    els.bootLoader.hidden = true;
+  }
+
   /* ---------- 登录 ---------- */
   function showAuth(message) {
     applyBranding(null);
+    els.authView.hidden = false;
     els.authView.classList.remove('is-hidden');
+    els.app.hidden = true;
     els.app.classList.add('is-hidden');
     closeDialog();
     els.tokenInput.value = '';
@@ -343,13 +356,16 @@
     els.authSubmit.disabled = false;
     els.authSubmit.textContent = '进入书房';
     setTimeout(() => { try { els.tokenInput.focus(); } catch (_) {} }, 50);
+    hideBootLoader();
   }
   function authError(message) {
     els.authError.textContent = message;
     els.authError.classList.remove('is-hidden');
   }
   function showApp() {
+    els.authView.hidden = true;
     els.authView.classList.add('is-hidden');
+    els.app.hidden = false;
     els.app.classList.remove('is-hidden');
     updateContributionButton();
   }
@@ -4135,46 +4151,51 @@
       els.authSubmit.disabled = true;
       els.authSubmit.textContent = '正在打开…';
       els.authError.classList.add('is-hidden');
+      showBootLoader();
       try {
-        await validateFeedbackToken(feedbackToken);
-      } catch (err) {
-        els.authSubmit.disabled = false;
-        els.authSubmit.textContent = '进入书房';
-        authError(err instanceof ApiError && err.status === 0
-          ? '暂时连不上书库，请检查网络后再试。'
-          : '反馈凭证无效或已过期，请联系送书人。');
-        return;
-      }
-      let pairing;
-      try {
-        pairing = await verifyPairing(token, feedbackToken);
-      } catch (err) {
-        els.authSubmit.disabled = false;
-        els.authSubmit.textContent = '进入书房';
-        authError(err instanceof ApiError && err.status === 0
-          ? '暂时连不上书库，请检查网络后再试。'
-          : '暂时无法校验凭证，请稍后再试。');
-        return;
-      }
-      if (!pairing.ok) {
-        els.authSubmit.disabled = false;
-        els.authSubmit.textContent = '进入书房';
-        authError(pairing.message);
-        return;
-      }
-      const record = pairing.record || {};
-      try {
-        await connect({
-          token, owner, repo, branch: '', feedbackToken,
-          readerId: pairing.readerId,
-          remark: record.remark || '',
-          personal: Boolean(record.personal),
-          role: record.role || 'reader'
-        });
-        applyBranding(record);
-      } catch (err) {
-        removeAuth();
-        showAuth(authFriendlyMessage(err));
+        try {
+          await validateFeedbackToken(feedbackToken);
+        } catch (err) {
+          els.authSubmit.disabled = false;
+          els.authSubmit.textContent = '进入书房';
+          authError(err instanceof ApiError && err.status === 0
+            ? '暂时连不上书库，请检查网络后再试。'
+            : '反馈凭证无效或已过期，请联系送书人。');
+          return;
+        }
+        let pairing;
+        try {
+          pairing = await verifyPairing(token, feedbackToken);
+        } catch (err) {
+          els.authSubmit.disabled = false;
+          els.authSubmit.textContent = '进入书房';
+          authError(err instanceof ApiError && err.status === 0
+            ? '暂时连不上书库，请检查网络后再试。'
+            : '暂时无法校验凭证，请稍后再试。');
+          return;
+        }
+        if (!pairing.ok) {
+          els.authSubmit.disabled = false;
+          els.authSubmit.textContent = '进入书房';
+          authError(pairing.message);
+          return;
+        }
+        const record = pairing.record || {};
+        try {
+          await connect({
+            token, owner, repo, branch: '', feedbackToken,
+            readerId: pairing.readerId,
+            remark: record.remark || '',
+            personal: Boolean(record.personal),
+            role: record.role || 'reader'
+          });
+          applyBranding(record);
+        } catch (err) {
+          removeAuth();
+          showAuth(authFriendlyMessage(err));
+        }
+      } finally {
+        hideBootLoader();
       }
     });
     els.tokenEye.addEventListener('click', () => {
@@ -4281,6 +4302,7 @@
   }
 
   async function bootstrap() {
+    showBootLoader();
     try {
       const rawAnnotations = localStorage.getItem(LS_ANNOTATIONS);
       let parsedAnnotations = null;
@@ -4289,9 +4311,10 @@
         writeJson(LS_ANNOTATIONS, { version: 2, files: {} });
       }
     } catch (_) {}
-    applySettings();
-    bindEvents();
-    const auth = await loadAuth();
+    try {
+      applySettings();
+      bindEvents();
+      const auth = await loadAuth();
     if (isValidAuth(auth)) {
       let pairing = null;
       try {
@@ -4333,10 +4356,16 @@
       saveAuth(state.auth).catch(() => {});
       showApp();
       setStatus('正在连接书库…', 'busy');
-      loadBooks({ fromLogin: true });
+      await loadBooks({ fromLogin: true });
     } else {
       state.auth = null;
       showAuth('');
+    }
+    } catch (_) {
+      state.auth = null;
+      showAuth('暂时打不开书房，请检查网络后刷新重试。');
+    } finally {
+      hideBootLoader();
     }
   }
 
