@@ -2,7 +2,7 @@
 
 基于 [lx102911/yiyue-reader](https://github.com/lx102911/yiyue-reader) fork 改造的纯前端小说阅读器。直接从 GitHub 私有仓库读取 TXT / EPUB / Markdown，文件不经过任何自建服务器。
 
-在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261230f>
+在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261230h>
 
 > 微信内置浏览器会缓存旧页面；如果看到旧版，请使用上面的带版本链接重新打开。
 
@@ -30,7 +30,7 @@
 - 圈注反馈使用原文件信息定位（`chapterFile`、`chapterPath` 保留原文件名和路径），另存带卷号的显示标题供回执页阅读
 - 独立的私有圈注回执页 `feedback.html`，需回执查看凭证；可按读者查看、改备注、登记新读者、迁移旧读者的圈注；顶部可复制后台凭证，页底可退出登录
 - 回执页登记新读者时可按备注名生成带名字的 GitHub 凭证链接；登记成功后两枚读者凭证明文保存在独立私有凭证库 `my-novel-vault`，读者卡片可显示/复制
-- 浏览器系统语音听书：逐句朗读、当前句高亮、可选系统中文声音、语速调节、单按钮听书 / 停止、停止记住位置、再点继续、自动下一章
+- 听书：优先通过自建 Cloudflare Worker 转接 Edge TTS 高音质语音（晓晓 → 云希 → 云扬，可按常量配置）；单次 10 秒超时，同音色失败后重试 1 次（约 1.5 秒加随机抖动）再换下一音色；全部失败后自动改用浏览器中文系统语音，并在听书条内提示“当前使用系统语音”。逐句请求、预取后 1～2 句、当前句高亮、点句起读、单按钮“▶ 听书 / ■ 停止”、停止记住位置、再点继续、自动下一章
 - 打开章节后才显示底部悬浮的“目录 / 听书”按钮；向下滚动时两者一起隐藏，向上滚动、点击正文或播放听书时一起重新显示
 - 响应式布局，手机与鸿蒙浏览器可直接阅读
 
@@ -60,6 +60,16 @@ my-novel/
 两个凭证都只保存在当前浏览器。
 
 读者需要先在回执页登记自己的两枚凭证，才能登录阅读器。
+
+## 听书配置
+
+高音质听书的 Worker 地址、音色优先级和重试参数都在 `app.js` 顶部的 `TTS_CONFIG` 常量里：
+
+- `workerUrl`：填自己的 Cloudflare Worker 地址（末尾不要加 `/`）；留空时自动跳过 Edge TTS，只使用系统语音。
+- `voices`：默认按 `zh-CN-XiaoxiaoNeural`（晓晓）→ `zh-CN-YunxiNeural`（云希）→ `zh-CN-YunyangNeural`（云扬）依次尝试。
+- 其余常量包括 `timeoutMs`、`retryCount`、`retryDelayMs`、`retryJitterMs`、`prefetchAhead`、`maxChars`（每段最多 2000 字）。
+
+Worker 的完整代码和部署步骤另行交付（`yiyue-reader-worker`，不随阅读器仓库发布）。Worker 只把文本转成音频返回，不保存文本。
 
 ## 反馈仓库结构
 
