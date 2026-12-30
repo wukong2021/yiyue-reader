@@ -23,15 +23,17 @@
   const THEMES = ['plum', 'day', 'sepia', 'night'];
   const THEME_NAMES = { plum: '淡梅', day: '日间', sepia: '护眼', night: '夜间' };
   const ANNOTATION_LABELS = [
-    { id: 'hard', name: '读着费劲' },
-    { id: 'weird', name: '说法奇怪' },
-    { id: 'contradict', name: '前后矛盾' },
-    { id: 'repeat', name: '重复啰嗦' },
-    { id: 'weak', name: '力度不够' },
-    { id: 'settled', name: '改法已定' }
+    { id: 'hard', name: '读着费劲', desc: '句子绕、断句不顺、指代不清' },
+    { id: 'weird', name: '说法奇怪', desc: '出戏、AI 味、用词或视角不自然' },
+    { id: 'contradict', name: '前后矛盾', desc: '和设定、上文或时间线对不上' },
+    { id: 'repeat', name: '重复啰嗦', desc: '信息重复、灌水、节奏拖' },
+    { id: 'weak', name: '力度不够', desc: '冲突、情绪或台词没打出来' }
   ];
   const ANNOTATION_LABEL_MAP = {};
   ANNOTATION_LABELS.forEach((label) => { ANNOTATION_LABEL_MAP[label.id] = label; });
+  const ADOPTION_STATUS = { adopted: '已采纳', partial: '部分采纳', rejected: '未采纳', pending: '待处理' };
+  const ADOPTION_STATUS_ORDER = ['adopted', 'partial', 'rejected', 'pending'];
+  const LS_AUTHOR_SEEN = 'yncloud.author.seen.v1';
   const FEEDBACK_OWNER = 'wukong2021';
   const FEEDBACK_REPO = 'my-novel-feedback';
   const READERS_FILE = 'readers.json';
@@ -70,7 +72,8 @@
     'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
     'overlay', 'dialog', 'toast', 'mobileTocBtn',
-    'ttsBar', 'ttsToggleBtn', 'ttsFallbackHint', 'annotationSheet', 'annotationSheetPanel'
+    'ttsBar', 'ttsToggleBtn', 'ttsFallbackHint', 'annotationSheet', 'annotationSheetPanel',
+    'chapterComments', 'chapterCommentBtn', 'chapterCommentPreview', 'contributionBtn', 'chapterJoinBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
@@ -348,6 +351,7 @@
   function showApp() {
     els.authView.classList.add('is-hidden');
     els.app.classList.remove('is-hidden');
+    updateContributionButton();
   }
   function applyBranding(record) {
     const personal = !!(record && record.personal && record.remark);
@@ -1283,6 +1287,35 @@
     return entry || null;
   }
 
+  const ANNOTATION_LABEL_ORDER = {};
+  ANNOTATION_LABELS.forEach((label, index) => { ANNOTATION_LABEL_ORDER[label.id] = index; });
+
+  function annotationLabelsOf(item) {
+    if (!item) return [];
+    let ids = [];
+    if (Array.isArray(item.labels)) ids = item.labels.slice();
+    else if (item.labelId) ids = [item.labelId];
+    return ids.filter((id) => ANNOTATION_LABEL_MAP[id])
+      .sort((a, b) => (ANNOTATION_LABEL_ORDER[a] - ANNOTATION_LABEL_ORDER[b]));
+  }
+
+  function annotationCommentOf(item) {
+    return String((item && item.comment) || '').trim();
+  }
+
+  function hasAnnotationContent(item) {
+    return annotationLabelsOf(item).length > 0 || !!annotationCommentOf(item);
+  }
+
+  function normalizeCloudAnnotation(raw) {
+    const item = Object.assign({}, raw);
+    item.labels = annotationLabelsOf(raw);
+    item.comment = annotationCommentOf(raw);
+    delete item.labelId;
+    delete item.label;
+    return item;
+  }
+
   function applyAnnotationClasses() {
     if (!els.prose) return;
     els.prose.querySelectorAll('.annotation-tag').forEach((node) => node.remove());
@@ -1294,19 +1327,22 @@
     if (!entry || !Array.isArray(entry.annotations)) return;
     for (const item of entry.annotations) {
       if (item.subIndex !== state.subIndex) continue;
+      if (!hasAnnotationContent(item)) continue;
       const span = els.prose.querySelector(`.tts-sentence[data-tts-index="${Number(item.sentenceIndex)}"]`);
       if (!span) continue;
-      const label = ANNOTATION_LABEL_MAP[item.labelId] || null;
+      const labels = annotationLabelsOf(item);
+      const comment = annotationCommentOf(item);
       span.classList.add('annotated');
-      if (label) span.classList.add('label-' + label.id);
+      labels.forEach((id) => span.classList.add('label-' + id));
       const tag = document.createElement('button');
       tag.type = 'button';
-      tag.className = 'annotation-tag' + (label ? ' label-' + label.id : '');
-      tag.textContent = label ? label.name : '圈注';
-      tag.title = '点击取消圈注';
+      tag.className = 'annotation-tag' + (labels.length ? ' label-' + labels[0] : '');
+      tag.textContent = labels.length ? labels.map((id) => ANNOTATION_LABEL_MAP[id].name).join(' · ') : '评语';
+      if (comment) tag.textContent += labels.length ? ' · ✎' : ' ✎';
+      tag.title = comment ? '评语：' + comment : '点击修改或取消反馈';
       tag.addEventListener('click', (event) => {
         event.stopPropagation();
-        removeAnnotation(Number(item.sentenceIndex));
+        openAnnotationSheet(span, Number(item.sentenceIndex));
       });
       span.insertAdjacentElement('afterend', tag);
     }
@@ -1334,53 +1370,128 @@
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
   }
 
-  function setAnnotationLabel(span, sentenceIndex, labelId) {
+  function ensureAnnotationItem(entry, span, sentenceIndex) {
+    let item = findAnnotation(entry, sentenceIndex);
+    if (item) return item;
+    const now = new Date().toISOString();
+    const chapter = state.unitChapters[state.subIndex];
+    item = {
+      subIndex: state.subIndex,
+      sentenceIndex: Number(sentenceIndex),
+      text: span ? (span.textContent || '') : '',
+      labels: [],
+      comment: '',
+      chapterTitle: chapter ? chapter.title : '',
+      chapterSha: annotationChapterSha(),
+      markedAt: now,
+      updatedAt: now
+    };
+    entry.annotations.push(item);
+    return item;
+  }
+
+  function markAnnotationDirty(entry, item, now) {
+    item.updatedAt = now;
+    entry.updatedAt = now;
+    entry.dirty = true;
+    saveAnnotationStore();
+    applyAnnotationClasses();
+  }
+
+  function toggleAnnotationLabel(span, sentenceIndex, labelId) {
     if (!state.book || !state.units.length) return;
     const label = ANNOTATION_LABEL_MAP[labelId];
     if (!label) return;
     const entry = getAnnotationEntry(true);
     if (!entry) return;
-    const currentSha = annotationChapterSha();
-    if (!entry.chapterSha) entry.chapterSha = currentSha;
+    if (!entry.chapterSha) entry.chapterSha = annotationChapterSha();
     if (!Array.isArray(entry.annotations)) entry.annotations = [];
-    const existing = findAnnotation(entry, sentenceIndex);
-    const chapter = state.unitChapters[state.subIndex];
     const now = new Date().toISOString();
-    let changed = false;
-    if (existing) {
-      changed = existing.labelId !== labelId;
-      existing.labelId = labelId;
-      existing.label = label.name;
-      existing.chapterTitle = chapter ? chapter.title : existing.chapterTitle;
-      existing.chapterSha = currentSha;
-      existing.updatedAt = now;
-    } else {
-      entry.annotations.push({
-        subIndex: state.subIndex,
-        sentenceIndex: Number(sentenceIndex),
-        text: span.textContent || '',
-        labelId,
-        label: label.name,
-        chapterTitle: chapter ? chapter.title : '',
-        chapterSha: currentSha,
-        markedAt: now,
-        updatedAt: now
-      });
+    let item = findAnnotation(entry, sentenceIndex);
+    const existing = item;
+    if (!item) item = ensureAnnotationItem(entry, span, sentenceIndex);
+    const labels = annotationLabelsOf(item);
+    const has = labels.indexOf(labelId) !== -1;
+    item.labels = has ? labels.filter((id) => id !== labelId) : labels.concat([labelId]);
+    item.chapterTitle = (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || item.chapterTitle;
+    item.chapterSha = annotationChapterSha();
+    if (!hasAnnotationContent(item)) {
+      const index = entry.annotations.indexOf(item);
+      if (index >= 0) entry.annotations.splice(index, 1);
     }
-    entry.updatedAt = now;
-    entry.dirty = true;
-    saveAnnotationStore();
-    applyAnnotationClasses();
-    closeAnnotationSheet();
+    markAnnotationDirty(entry, item, now);
+    openAnnotationSheet(span, sentenceIndex);
     let firstNotice = false;
     try {
       firstNotice = !localStorage.getItem(LS_ANNOTATION_NOTICE);
       if (firstNotice) localStorage.setItem(LS_ANNOTATION_NOTICE, '1');
     } catch (_) {}
-    if (changed) toast('已改为：' + label.name);
+    if (has) toast('已取消：' + label.name);
     else if (!existing && firstNotice) toast('已圈注：' + label.name + '，换章时会同步给送书人');
     else toast('已圈注：' + label.name);
     if (navigator.vibrate) { try { navigator.vibrate(15); } catch (_) {} }
+  }
+
+  function setSentenceComment(span, sentenceIndex, text) {
+    if (!state.book || !state.units.length) return;
+    const value = String(text || '').trim();
+    const entry = getAnnotationEntry(true);
+    if (!entry) return;
+    if (!entry.chapterSha) entry.chapterSha = annotationChapterSha();
+    if (!Array.isArray(entry.annotations)) entry.annotations = [];
+    const now = new Date().toISOString();
+    let item = findAnnotation(entry, sentenceIndex);
+    if (!item && value) item = ensureAnnotationItem(entry, span, sentenceIndex);
+    if (item) {
+      item.comment = value;
+      item.chapterTitle = (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || item.chapterTitle;
+      item.chapterSha = annotationChapterSha();
+      if (!hasAnnotationContent(item)) {
+        const index = entry.annotations.indexOf(item);
+        if (index >= 0) entry.annotations.splice(index, 1);
+      }
+      markAnnotationDirty(entry, item, now);
+    }
+    closeAnnotationSheet();
+    toast(value ? '句级评语已保存' : '已清除句级评语');
+  }
+
+  function chapterCommentOf(entry) {
+    const cc = entry && entry.chapterComment;
+    const text = String((cc && cc.text) || '').trim();
+    return text ? Object.assign({}, cc, { text }) : null;
+  }
+
+  function saveChapterComment(text) {
+    if (!state.book || !state.units.length) return;
+    const value = String(text || '').trim();
+    const entry = getAnnotationEntry(true);
+    if (!entry) return;
+    const now = new Date().toISOString();
+    if (value) {
+      entry.chapterComment = {
+        text: value,
+        chapterTitle: (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || '',
+        chapterSha: annotationChapterSha(),
+        updatedAt: now
+      };
+    } else {
+      delete entry.chapterComment;
+    }
+    entry.updatedAt = now;
+    entry.dirty = true;
+    saveAnnotationStore();
+    closeAnnotationSheet();
+    renderChapterCommentUI();
+    toast(value ? '本章评语已保存' : '已清除本章评语');
+  }
+
+  function renderChapterCommentUI() {
+    if (!els.chapterCommentBtn) return;
+    const entry = getAnnotationEntry(false);
+    const cc = chapterCommentOf(entry);
+    els.chapterCommentBtn.textContent = cc ? '修改本章评语' : '写本章评语';
+    if (els.chapterCommentPreview) els.chapterCommentPreview.textContent = cc ? '本章评语：' + cc.text : '';
   }
 
   function closeAnnotationSheet() {
@@ -1392,31 +1503,98 @@
     if (!state.book || !state.units.length) return;
     const entry = getAnnotationEntry(false);
     const existing = findAnnotation(entry, sentenceIndex);
-    const currentLabelId = existing ? existing.labelId : '';
+    const currentLabels = annotationLabelsOf(existing);
+    const currentComment = annotationCommentOf(existing);
     const panel = els.annotationSheetPanel;
     panel.replaceChildren();
     const title = document.createElement('h2');
-    title.textContent = existing ? '修改圈注' : '这句话哪里不对？';
+    title.textContent = existing ? '修改这句话的反馈' : '这句话哪里不对？';
     const sub = document.createElement('p');
     sub.className = 'annotation-sheet-sub';
-    sub.textContent = existing ? '点当前标签可取消圈注，或换另一个标签' : '选一个标签后才会圈出';
+    sub.textContent = '可以多选问题标签；也可以只写评语，不选标签。';
     const list = document.createElement('div');
     list.className = 'annotation-label-list';
     ANNOTATION_LABELS.forEach((label) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'annotation-label-btn label-' + label.id + (currentLabelId === label.id ? ' selected' : '');
-      button.textContent = label.name;
+      button.className = 'annotation-label-btn label-' + label.id + (currentLabels.indexOf(label.id) !== -1 ? ' selected' : '');
+      const name = document.createElement('span');
+      name.textContent = label.name;
+      const desc = document.createElement('em');
+      desc.textContent = label.desc;
+      button.append(name, desc);
       button.addEventListener('click', () => {
-        if (existing && currentLabelId === label.id) removeAnnotation(sentenceIndex);
-        else setAnnotationLabel(span, sentenceIndex, label.id);
+        toggleAnnotationLabel(span, sentenceIndex, label.id);
       });
       list.appendChild(button);
     });
+    const commentLabel = document.createElement('label');
+    commentLabel.className = 'annotation-comment-label';
+    commentLabel.textContent = '句级评语（可选）';
+    const commentInput = document.createElement('textarea');
+    commentInput.className = 'annotation-comment-input';
+    commentInput.rows = 3;
+    commentInput.placeholder = '具体说说哪里不对，例如：和上一章的时间对不上';
+    commentInput.value = currentComment;
+    const actions = document.createElement('div');
+    actions.className = 'annotation-sheet-actions';
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn primary';
+    saveBtn.textContent = '保存评语';
+    saveBtn.addEventListener('click', () => setSentenceComment(span, sentenceIndex, commentInput.value));
+    actions.appendChild(saveBtn);
+    if (existing) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn ghost';
+      removeBtn.textContent = '取消这句话的反馈';
+      removeBtn.addEventListener('click', () => removeAnnotation(sentenceIndex));
+      actions.appendChild(removeBtn);
+    }
     const tip = document.createElement('p');
     tip.className = 'annotation-sheet-tip';
     tip.textContent = '点空白处关闭';
-    panel.append(title, sub, list, tip);
+    panel.append(title, sub, list, commentLabel, commentInput, actions, tip);
+    els.annotationSheet.classList.remove('is-hidden');
+  }
+
+  function openChapterCommentSheet() {
+    if (!state.book || !state.units.length) return;
+    const entry = getAnnotationEntry(false);
+    const current = chapterCommentOf(entry);
+    const panel = els.annotationSheetPanel;
+    panel.replaceChildren();
+    const title = document.createElement('h2');
+    title.textContent = '写本章评语';
+    const sub = document.createElement('p');
+    sub.className = 'annotation-sheet-sub';
+    sub.textContent = '写给整章：节奏、氛围、结构、人物表现、结尾钩子等。';
+    const input = document.createElement('textarea');
+    input.className = 'annotation-comment-input annotation-comment-chapter';
+    input.rows = 5;
+    input.placeholder = '这一章整体读起来怎么样？';
+    input.value = current ? current.text : '';
+    const actions = document.createElement('div');
+    actions.className = 'annotation-sheet-actions';
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn primary';
+    saveBtn.textContent = '保存本章评语';
+    saveBtn.addEventListener('click', () => saveChapterComment(input.value));
+    actions.appendChild(saveBtn);
+    if (current) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'btn ghost';
+      clearBtn.textContent = '清除本章评语';
+      clearBtn.addEventListener('click', () => saveChapterComment(''));
+      actions.appendChild(clearBtn);
+    }
+    const tip = document.createElement('p');
+    tip.className = 'annotation-sheet-tip';
+    tip.textContent = '点空白处关闭';
+    panel.append(title, sub, input, actions, tip);
     els.annotationSheet.classList.remove('is-hidden');
   }
 
@@ -1565,8 +1743,21 @@
         } else if (getRes.status !== 404) {
           throw new Error('feedback read failed ' + getRes.status);
         }
-        const annotations = Array.isArray(entry.annotations) ? entry.annotations : [];
-        if (annotations.length === 0) {
+        const annotations = (Array.isArray(entry.annotations) ? entry.annotations : [])
+          .filter(hasAnnotationContent)
+          .map((item) => ({
+            subIndex: item.subIndex,
+            sentenceIndex: item.sentenceIndex,
+            text: item.text,
+            labels: annotationLabelsOf(item),
+            comment: annotationCommentOf(item),
+            chapterTitle: item.chapterTitle || '',
+            chapterSha: item.chapterSha || entry.chapterSha || '',
+            markedAt: item.markedAt,
+            updatedAt: item.updatedAt || item.markedAt
+          }));
+        const chapterComment = chapterCommentOf(entry);
+        if (annotations.length === 0 && !chapterComment) {
           if (sha) {
             const delRes = await feedbackApi('/contents/' + encoded, {
               method: 'DELETE',
@@ -1576,27 +1767,19 @@
             if (!delRes.ok) throw new Error('feedback delete failed ' + delRes.status);
           }
         } else {
-          const chapterTitles = Array.from(new Set(annotations
-            .map((item) => String(item.chapterTitle || '').trim())
-            .filter(Boolean)));
+          const titleValues = annotations.map((item) => String(item.chapterTitle || '').trim());
+          if (chapterComment && chapterComment.chapterTitle) titleValues.push(String(chapterComment.chapterTitle).trim());
+          const chapterTitles = Array.from(new Set(titleValues.filter(Boolean)));
           const payload = {
-            version: 3,
+            version: 4,
             readerId: entry.readerId,
             book: entry.book,
             chapterFile: entry.chapterFile,
             chapterTitle: chapterTitles.length === 1 ? chapterTitles[0] : '',
             chapterPath: entry.chapterPath,
             chapterSha: entry.chapterSha || '',
-            annotations: annotations.map((item) => ({
-              subIndex: item.subIndex,
-              sentenceIndex: item.sentenceIndex,
-              text: item.text,
-              labelId: item.labelId || '',
-              label: item.label || '',
-              chapterTitle: item.chapterTitle || '',
-              chapterSha: item.chapterSha || entry.chapterSha || '',
-              markedAt: item.markedAt
-            })),
+            annotations: annotations,
+            chapterComment: chapterComment || null,
             updatedAt: entry.updatedAt
           };
           const body = {
@@ -1639,6 +1822,16 @@
 
   const annotationHydrating = new Set();
 
+  function mergeChapterComment(a, b) {
+    const ca = chapterCommentOf({ chapterComment: a });
+    const cb = chapterCommentOf({ chapterComment: b });
+    if (!ca) return cb;
+    if (!cb) return ca;
+    const ta = Date.parse(ca.updatedAt || '') || 0;
+    const tb = Date.parse(cb.updatedAt || '') || 0;
+    return tb >= ta ? cb : ca;
+  }
+
   async function loadAnnotationsForUnit(book, unit) {
     if (!getFeedbackToken() || !state.auth || !state.auth.readerId) return;
     if (!book || !unit || !unit.file) return;
@@ -1664,11 +1857,14 @@
       let payload = null;
       try { payload = JSON.parse(base64ToUtf8(data.content)); } catch (_) { payload = null; }
       if (!payload || !Array.isArray(payload.annotations)) return;
+      const payloadAnnotations = payload.annotations.map(normalizeCloudAnnotation).filter(hasAnnotationContent);
+      const payloadChapterComment = chapterCommentOf({ chapterComment: payload.chapterComment });
       const store = getAnnotationStore();
       const current = store.files[key];
       if (current && current.dirty) {
-        current.annotations = mergeAnnotationLists(payload.annotations, current.annotations);
+        current.annotations = mergeAnnotationLists(payloadAnnotations, current.annotations);
         current.chapterSha = chapterSha || current.chapterSha || '';
+        current.chapterComment = mergeChapterComment(current.chapterComment, payloadChapterComment);
         current.dirty = true;
         current.updatedAt = new Date().toISOString();
       } else {
@@ -1678,7 +1874,8 @@
           chapterFile: unit.file.name,
           chapterPath: unit.file.path,
           chapterSha: chapterSha || payload.chapterSha || '',
-          annotations: payload.annotations,
+          annotations: payloadAnnotations,
+          chapterComment: payloadChapterComment || null,
           updatedAt: payload.updatedAt || new Date().toISOString(),
           dirty: false,
           lastSyncedAt: new Date().toISOString()
@@ -1691,6 +1888,468 @@
     } finally {
       annotationHydrating.delete(key);
     }
+  }
+
+  /* ---------- 贡献与共读 ---------- */
+  const contributionCache = { all: null, allAt: 0, mine: null, mineAt: 0 };
+
+  function isAuthor() {
+    return !!(state.auth && state.auth.role === 'author');
+  }
+
+  function feedbackJsonFile(path) {
+    return feedbackApi('/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=main')
+      .then((res) => {
+        if (!res.ok) return null;
+        return res.json();
+      })
+      .then((data) => {
+        if (!data || !data.content) return null;
+        try { return JSON.parse(base64ToUtf8(data.content)); } catch (_) { return null; }
+      })
+      .catch(() => null);
+  }
+
+  function contributionPathInfo(path) {
+    const parts = String(path || '').split('/');
+    const readerId = parts[1] || '';
+    let version = '';
+    if (parts.length >= 5) version = parts[4].replace(/\.json$/i, '');
+    if (!/^[0-9a-f]{40}$/i.test(version)) version = '';
+    return { readerId, version: version.toLowerCase() };
+  }
+
+  async function loadContributionData(scope, force) {
+    const isMine = scope === 'mine';
+    if (!force && isMine && contributionCache.mine && Date.now() - contributionCache.mineAt < 30000) return contributionCache.mine;
+    if (!force && !isMine && contributionCache.all && Date.now() - contributionCache.allAt < 30000) return contributionCache.all;
+    const files = [];
+    try {
+      const treeRes = await feedbackApi('/git/trees/main?recursive=1');
+      if (!treeRes.ok) throw new Error('tree failed');
+      const tree = await treeRes.json();
+      let blobs = (tree.tree || []).filter((item) =>
+        item.type === 'blob' && /^annotations\/[^/]+\/.+\.json$/.test(item.path));
+      if (isMine) {
+        const prefix = 'annotations/' + state.auth.readerId + '/';
+        blobs = blobs.filter((item) => item.path.indexOf(prefix) === 0);
+      }
+      let next = 0;
+      const worker = async () => {
+        while (next < blobs.length) {
+          const blob = blobs[next++];
+          try {
+            const res = await feedbackApi('/contents/' + blob.path.split('/').map(encodeURIComponent).join('/') + '?ref=main');
+            if (!res.ok) continue;
+            const data = await res.json();
+            let parsed = null;
+            try { parsed = JSON.parse(base64ToUtf8(data.content)); } catch (_) { parsed = null; }
+            if (!parsed) continue;
+            const info = contributionPathInfo(blob.path);
+            const version = info.version || String(parsed.chapterSha || '').toLowerCase();
+            files.push({
+              path: blob.path,
+              readerId: info.readerId || parsed.readerId || '',
+              book: parsed.book || '',
+              chapterFile: parsed.chapterFile || '',
+              chapterTitle: parsed.chapterTitle || '',
+              chapterPath: parsed.chapterPath || '',
+              chapterSha: version,
+              version: /^[0-9a-f]{40}$/.test(version) ? version : '',
+              annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
+              chapterComment: parsed.chapterComment || null,
+              updatedAt: parsed.updatedAt || ''
+            });
+          } catch (_) {}
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+    } catch (_) {}
+    const [versions, readers, adoptions] = await Promise.all([
+      feedbackJsonFile('versions.json'),
+      feedbackJsonFile('readers.json'),
+      feedbackJsonFile('adoptions.json')
+    ]);
+    const data = {
+      files,
+      versions: versions || { version: 1, files: {} },
+      readers: readers || { version: 1, readers: {} },
+      adoptions: adoptions || { version: 1, records: [] },
+      at: Date.now()
+    };
+    if (isMine) { contributionCache.mine = data; contributionCache.mineAt = data.at; }
+    else { contributionCache.all = data; contributionCache.allAt = data.at; }
+    return data;
+  }
+
+  function contributionKeyOf(readerId, book, chapterPath, chapterSha, subIndex, sentenceIndex, scope) {
+    return [readerId, book, chapterPath, chapterSha || '', Number(subIndex) || 0, Number(sentenceIndex) || 0, scope || 'sentence'].join('|');
+  }
+
+  function adoptionKeyOf(rec) {
+    return contributionKeyOf(rec.readerId, rec.book, rec.chapterPath, rec.chapterSha, rec.subIndex, rec.sentenceIndex, rec.scope);
+  }
+
+  function buildContributions(data) {
+    const versions = (data.versions && data.versions.files) || {};
+    const adoptionMap = {};
+    ((data.adoptions && data.adoptions.records) || []).forEach((rec) => {
+      if (rec) adoptionMap[adoptionKeyOf(rec)] = rec;
+    });
+    const list = [];
+    (data.files || []).forEach((file) => {
+      const version = String(file.version || '').toLowerCase();
+      const manifest = versions[file.chapterPath] || null;
+      const currentVersion = manifest && manifest.sha ? String(manifest.sha).toLowerCase() : '';
+      const chapterUpdated = !!(currentVersion && version && currentVersion !== version);
+      const isCurrent = !currentVersion || !version || currentVersion === version;
+      const base = {
+        readerId: file.readerId,
+        book: file.book,
+        chapterPath: file.chapterPath,
+        chapterFile: file.chapterFile,
+        chapterTitle: file.chapterTitle,
+        version: version,
+        isCurrent: isCurrent,
+        chapterUpdated: chapterUpdated
+      };
+      (file.annotations || []).forEach((item) => {
+        const labels = annotationLabelsOf(item);
+        const comment = annotationCommentOf(item);
+        if (!labels.length && !comment) return;
+        const subIndex = Number(item.subIndex) || 0;
+        const sentenceIndex = Number(item.sentenceIndex) || 0;
+        const key = contributionKeyOf(file.readerId, file.book, file.chapterPath, version, subIndex, sentenceIndex, 'sentence');
+        const adoption = adoptionMap[key] || null;
+        list.push(Object.assign({}, base, {
+          key, scope: 'sentence', subIndex, sentenceIndex,
+          text: item.text || '',
+          labels: labels,
+          comment: comment,
+          updatedAt: item.updatedAt || item.markedAt || file.updatedAt || '',
+          adoption: adoption,
+          status: adoption && ADOPTION_STATUS[adoption.status] ? adoption.status : 'pending'
+        }));
+      });
+      const chapterComment = chapterCommentOf({ chapterComment: file.chapterComment });
+      if (chapterComment) {
+        const key = contributionKeyOf(file.readerId, file.book, file.chapterPath, version, 0, -1, 'chapter');
+        const adoption = adoptionMap[key] || null;
+        list.push(Object.assign({}, base, {
+          key, scope: 'chapter', subIndex: 0, sentenceIndex: -1,
+          text: chapterComment.text,
+          labels: [],
+          comment: chapterComment.text,
+          updatedAt: chapterComment.updatedAt || file.updatedAt || '',
+          adoption: adoption,
+          status: adoption && ADOPTION_STATUS[adoption.status] ? adoption.status : 'pending'
+        }));
+      }
+    });
+    return list;
+  }
+
+  function summarizeContributions(list) {
+    const summary = {
+      total: list.length, sentence: 0, chapter: 0,
+      status: { adopted: 0, partial: 0, rejected: 0, pending: 0 },
+      coveredChapters: 0, updatedChapters: 0,
+      labels: {}, books: {}
+    };
+    const chapters = new Set();
+    const updated = new Set();
+    list.forEach((item) => {
+      if (item.scope === 'chapter') summary.chapter++;
+      else {
+        summary.sentence++;
+        (item.labels || []).forEach((id) => { summary.labels[id] = (summary.labels[id] || 0) + 1; });
+      }
+      const status = ADOPTION_STATUS[item.status] ? item.status : 'pending';
+      summary.status[status]++;
+      const chapterKey = item.book + '\u0001' + item.chapterPath;
+      chapters.add(chapterKey);
+      if (item.chapterUpdated) updated.add(chapterKey);
+      if (!summary.books[item.book]) {
+        summary.books[item.book] = {
+          book: item.book, total: 0, status: { adopted: 0, partial: 0, rejected: 0, pending: 0 },
+          chapters: new Set(), updated: new Set(), latest: ''
+        };
+      }
+      const book = summary.books[item.book];
+      book.total++;
+      book.status[status]++;
+      book.chapters.add(item.chapterPath);
+      if (item.chapterUpdated) book.updated.add(item.chapterPath);
+      if (String(item.updatedAt || '') > book.latest) book.latest = String(item.updatedAt || '');
+    });
+    summary.coveredChapters = chapters.size;
+    summary.updatedChapters = updated.size;
+    return summary;
+  }
+
+  function readerDisplayName(data, readerId) {
+    const record = data.readers && data.readers.readers ? data.readers.readers[readerId] : null;
+    return (record && record.remark) ? record.remark : (readerId ? '读者 ' + String(readerId).slice(0, 6) : '读者');
+  }
+
+  function updateContributionButton() {
+    if (!els.contributionBtn) return;
+    const author = isAuthor();
+    els.contributionBtn.textContent = author ? '共读' : '我的贡献';
+    els.contributionBtn.title = author ? '查看共读贡献' : '查看我的贡献';
+    if (!author) { els.contributionBtn.classList.remove('has-new'); return; }
+    const data = contributionCache.all;
+    if (!data) return;
+    const list = buildContributions(data);
+    let latest = 0;
+    list.forEach((item) => {
+      const t = Date.parse(item.updatedAt || '') || 0;
+      const a = item.adoption ? (Date.parse(item.adoption.updatedAt || '') || 0) : 0;
+      if (t > latest) latest = t;
+      if (a > latest) latest = a;
+    });
+    let seen = 0;
+    try { seen = Number(localStorage.getItem(LS_AUTHOR_SEEN) || 0) || 0; } catch (_) {}
+    els.contributionBtn.classList.toggle('has-new', latest > seen);
+  }
+
+  function ensureAuthorData(force) {
+    if (!isAuthor() || !getFeedbackToken()) return Promise.resolve(null);
+    return loadContributionData('all', force).then((data) => { updateContributionButton(); return data; }).catch(() => null);
+  }
+
+  function chapterJoinKey(book, unit) {
+    return 'yncloud.author.seen.chapter.' + [state.auth.readerId, book.title, unit.file.path, unit.file.sha || ''].join('|');
+  }
+
+  function renderChapterJoin(book, unit, chapter) {
+    if (!els.chapterJoinBtn) return;
+    if (!isAuthor()) { els.chapterJoinBtn.classList.add('is-hidden'); return; }
+    const data = contributionCache.all;
+    if (!data) return;
+    const version = (unit.file.sha || '').toLowerCase();
+    const list = buildContributions(data).filter((item) =>
+      item.book === book.title && item.chapterPath === unit.file.path &&
+      (!version || !item.version || item.version === version));
+    if (!list.length) { els.chapterJoinBtn.classList.add('is-hidden'); return; }
+    const readers = Array.from(new Set(list.map((item) => item.readerId)));
+    els.chapterJoinBtn.textContent = '共读：' + readers.length + ' 位读者 · ' + list.length + ' 条';
+    els.chapterJoinBtn.classList.remove('is-hidden');
+    let latest = 0;
+    list.forEach((item) => { const t = Date.parse(item.updatedAt || '') || 0; if (t > latest) latest = t; });
+    let seen = 0;
+    try { seen = Number(localStorage.getItem(chapterJoinKey(book, unit)) || 0) || 0; } catch (_) {}
+    els.chapterJoinBtn.classList.toggle('has-new', latest > seen);
+  }
+
+  function refreshContributionEntry() {
+    updateContributionButton();
+    if (!isAuthor() || !els.chapterJoinBtn) {
+      if (els.chapterJoinBtn) els.chapterJoinBtn.classList.add('is-hidden');
+      return;
+    }
+    const book = state.book;
+    const unit = state.units[state.unitIndex];
+    const chapter = state.unitChapters[state.subIndex];
+    if (!book || !unit || !chapter) return;
+    const cached = contributionCache.all;
+    if (cached && Date.now() - contributionCache.allAt < 30000) {
+      renderChapterJoin(book, unit, chapter);
+    } else {
+      ensureAuthorData(false).then(() => {
+        if (state.book === book) renderChapterJoin(book, unit, chapter);
+      });
+    }
+  }
+
+  function makeEl(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function statusBadge(status) {
+    const key = ADOPTION_STATUS[status] ? status : 'pending';
+    return makeEl('span', 'contrib-status status-' + key, ADOPTION_STATUS[key]);
+  }
+
+  function labelBadges(labels) {
+    const wrap = makeEl('span', 'contrib-labels');
+    (labels || []).forEach((id) => {
+      const label = ANNOTATION_LABEL_MAP[id];
+      if (label) wrap.appendChild(makeEl('span', 'contrib-label label-' + id, label.name));
+    });
+    return wrap;
+  }
+
+  function appendContributionSummary(body, summary) {
+    const grid = makeEl('div', 'contrib-summary');
+    const addStat = (name, value) => {
+      const cell = makeEl('div', 'contrib-stat');
+      cell.append(makeEl('strong', '', String(value)), makeEl('span', '', name));
+      grid.appendChild(cell);
+    };
+    addStat('总意见', summary.total);
+    addStat('句级', summary.sentence);
+    addStat('章级', summary.chapter);
+    addStat('覆盖章节', summary.coveredChapters);
+    addStat('所在章节已更新', summary.updatedChapters);
+    body.appendChild(grid);
+    const statusRow = makeEl('div', 'contrib-status-row');
+    ADOPTION_STATUS_ORDER.forEach((key) => {
+      const pill = makeEl('span', 'contrib-status status-' + key, ADOPTION_STATUS[key] + ' ' + summary.status[key]);
+      statusRow.appendChild(pill);
+    });
+    body.appendChild(statusRow);
+  }
+
+  function appendMilestones(body, summary) {
+    const milestones = [
+      { text: '留下第一条意见', done: summary.total >= 1 },
+      { text: '覆盖 3 章', done: summary.coveredChapters >= 3 },
+      { text: '覆盖 5 章', done: summary.coveredChapters >= 5 },
+      { text: '首次被采纳', done: summary.status.adopted + summary.status.partial >= 1 },
+      { text: '圈注的章节已更新', done: summary.updatedChapters >= 1 }
+    ];
+    const wrap = makeEl('div', 'contrib-milestones');
+    milestones.forEach((m) => {
+      wrap.appendChild(makeEl('span', 'contrib-milestone' + (m.done ? ' done' : ''), (m.done ? '✓ ' : '○ ') + m.text));
+    });
+    body.appendChild(wrap);
+  }
+
+  function appendContributionList(body, list, data, options) {
+    options = options || {};
+    const sorted = list.slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    const limit = options.limit || 40;
+    sorted.slice(0, limit).forEach((item) => {
+      const card = makeEl('div', 'contrib-item');
+      const head = makeEl('div', 'contrib-item-head');
+      head.appendChild(makeEl('span', 'contrib-item-who', readerDisplayName(data, item.readerId)));
+      head.appendChild(statusBadge(item.status));
+      if (item.scope === 'chapter') head.appendChild(makeEl('span', 'contrib-scope', '本章评语'));
+      card.appendChild(head);
+      if (item.labels && item.labels.length) card.appendChild(labelBadges(item.labels));
+      card.appendChild(makeEl('div', 'contrib-item-text', item.text));
+      if (item.comment && item.scope !== 'chapter') card.appendChild(makeEl('div', 'contrib-item-comment', '评语：' + item.comment));
+      const meta = [
+        item.scope === 'chapter' ? '章级评语' : '句级意见',
+        item.chapterTitle || item.chapterFile || '',
+        item.chapterUpdated ? '所在章节已更新' : (item.isCurrent ? '当前版本' : '历史版本'),
+        item.updatedAt ? formatContributionTime(item.updatedAt) : ''
+      ].filter(Boolean);
+      card.appendChild(makeEl('div', 'contrib-item-meta', meta.join(' · ')));
+      body.appendChild(card);
+    });
+    if (sorted.length > limit) body.appendChild(makeEl('div', 'contrib-more', '还有 ' + (sorted.length - limit) + ' 条，未在此展开。'));
+  }
+
+  function formatContributionTime(value) {
+    const date = new Date(value);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function appendBookGroups(body, list, data) {
+    const groups = {};
+    list.forEach((item) => {
+      if (!groups[item.book]) groups[item.book] = [];
+      groups[item.book].push(item);
+    });
+    Object.keys(groups).sort((a, b) => a.localeCompare(b, 'zh-CN')).forEach((book) => {
+      const items = groups[book];
+      const summary = summarizeContributions(items);
+      const block = makeEl('div', 'contrib-book');
+      block.appendChild(makeEl('h4', '', '《' + book + '》'));
+      block.appendChild(makeEl('div', 'contrib-book-meta',
+        summary.total + ' 条意见 · 已采纳 ' + summary.status.adopted + ' · 部分采纳 ' + summary.status.partial +
+        ' · 未采纳 ' + summary.status.rejected + ' · 待处理 ' + summary.status.pending +
+        ' · 覆盖 ' + summary.coveredChapters + ' 章 · 已更新 ' + summary.updatedChapters + ' 章'));
+      const chapterSet = Array.from(new Set(items.map((item) => item.chapterTitle || item.chapterFile || '未命名章节')));
+      if (chapterSet.length) block.appendChild(makeEl('div', 'contrib-book-meta', '章节：' + chapterSet.slice(0, 8).join('、') + (chapterSet.length > 8 ? ' 等' : '')));
+      body.appendChild(block);
+    });
+  }
+
+  function renderContributionDialog(body, list, data, author, focus) {
+    body.replaceChildren();
+    const summary = summarizeContributions(list);
+    const scopeNote = focus
+      ? '本章当前版本的读者意见'
+      : (author ? '全部读者、全部书、全部版本的贡献' : '只显示你自己的贡献');
+    body.appendChild(makeEl('p', 'contrib-note', scopeNote));
+    appendContributionSummary(body, summary);
+    if (!author) appendMilestones(body, summary);
+    if (!author) appendBookGroups(body, list, data);
+    if (focus) {
+      body.appendChild(makeEl('div', 'contrib-section-title', '本章意见（' + list.length + ' 条）'));
+      appendContributionList(body, list, data, { limit: 80 });
+      return;
+    }
+    if (!list.length) {
+      body.appendChild(makeEl('p', 'contrib-note', author ? '还没有读者贡献。' : '你还没有留下意见。'));
+      return;
+    }
+    if (author) {
+      body.appendChild(makeEl('div', 'contrib-section-title', '读者贡献概览'));
+      const byReader = {};
+      list.forEach((item) => {
+        if (!byReader[item.readerId]) byReader[item.readerId] = [];
+        byReader[item.readerId].push(item);
+      });
+      const readerIds = Object.keys(byReader).sort((a, b) =>
+        String(readerDisplayName(data, a)).localeCompare(String(readerDisplayName(data, b)), 'zh-CN'));
+      readerIds.forEach((readerId) => {
+        const items = byReader[readerId];
+        const s = summarizeContributions(items);
+        const card = makeEl('div', 'contrib-reader');
+        card.appendChild(makeEl('div', 'contrib-reader-name', readerDisplayName(data, readerId)));
+        card.appendChild(makeEl('div', 'contrib-reader-stat',
+          s.total + ' 条意见（句级 ' + s.sentence + ' · 章级 ' + s.chapter + '）· 已采纳 ' + s.status.adopted +
+          ' · 部分采纳 ' + s.status.partial + ' · 未采纳 ' + s.status.rejected + ' · 待处理 ' + s.status.pending +
+          ' · 覆盖 ' + s.coveredChapters + ' 章 · 已更新 ' + s.updatedChapters + ' 章'));
+        const bookNames = Array.from(new Set(items.map((item) => item.book)));
+        card.appendChild(makeEl('div', 'contrib-reader-books', '参与：《' + bookNames.join('》《') + '》'));
+        body.appendChild(card);
+      });
+      body.appendChild(makeEl('div', 'contrib-section-title', '最近贡献'));
+      appendContributionList(body, list, data, { limit: 30 });
+    } else {
+      appendContributionList(body, list, data, { limit: 60 });
+    }
+  }
+
+  function openContributionDialog(focus) {
+    const author = isAuthor();
+    if (author) {
+      try { localStorage.setItem(LS_AUTHOR_SEEN, String(Date.now())); } catch (_) {}
+      updateContributionButton();
+    }
+    openDialog(author ? (focus ? '本章共读' : '共读') : '我的贡献', (body) => {
+      body.appendChild(makeEl('p', 'contrib-note', '正在读取贡献…'));
+      loadContributionData(author ? 'all' : 'mine', true).then((data) => {
+        if (!data) { body.replaceChildren(makeEl('p', 'contrib-note', '暂时读不到贡献数据。')); return; }
+        let list = buildContributions(data);
+        if (author && focus) {
+          const version = (focus.unit.file.sha || '').toLowerCase();
+          list = list.filter((item) =>
+            item.book === focus.book.title && item.chapterPath === focus.unit.file.path &&
+            (!version || !item.version || item.version === version));
+        }
+        renderContributionDialog(body, list, data, author, Boolean(focus));
+      });
+    });
+  }
+
+  function openChapterContribution() {
+    if (!isAuthor()) return;
+    const book = state.book;
+    const unit = state.units[state.unitIndex];
+    if (!book || !unit) return;
+    try { localStorage.setItem(chapterJoinKey(book, unit), String(Date.now())); } catch (_) {}
+    if (els.chapterJoinBtn) els.chapterJoinBtn.classList.remove('has-new');
+    openContributionDialog({ book, unit });
   }
 
   /* ---------- 语音朗读（Edge TTS 高音质优先，系统语音兜底） ---------- */
@@ -2340,19 +2999,9 @@
 
   function ttsFinishChapter() {
     if (!state.book) { ttsCancelSpeech(); return; }
-    if (state.subIndex < state.unitChapters.length - 1) {
-      state.subIndex++;
-      renderCurrent(false);
-      ttsStartFrom(0);
-      return;
-    }
-    if (state.unitIndex < state.units.length - 1) {
-      openBookUnit(state.book.title, state.unitIndex + 1, { subIndex: 0, autoPlay: true, showError: true });
-      return;
-    }
-    ttsState.currentIndex = 0;
+    ttsState.currentIndex = Math.max(0, state.ttsSentences.length - 1);
     ttsStop();
-    toast('整本书读完啦');
+    toast('本章已播完，未自动进入下一章');
   }
 
   function ttsPlay() {
@@ -2404,6 +3053,8 @@
     ttsState.currentIndex = Math.max(0, Math.min(sentenceList.length - 1, loadTtsPosition()));
     els.prose.replaceChildren(fragment);
     applyAnnotationClasses();
+    renderChapterCommentUI();
+    refreshContributionEntry();
     els.crumbChapter.textContent = chapter.title;
     const unitCount = state.units.length;
     const atStart = state.unitIndex === 0 && state.subIndex === 0;
@@ -2861,7 +3512,8 @@
           token, owner, repo, branch: '', feedbackToken,
           readerId: pairing.readerId,
           remark: record.remark || '',
-          personal: Boolean(record.personal)
+          personal: Boolean(record.personal),
+          role: record.role || 'reader'
         });
         applyBranding(record);
       } catch (err) {
@@ -2892,6 +3544,9 @@
     });
     els.mobileTocBtn.addEventListener('click', openShelf);
     els.ttsToggleBtn.addEventListener('click', ttsToggle);
+    if (els.contributionBtn) els.contributionBtn.addEventListener('click', () => openContributionDialog(null));
+    if (els.chapterCommentBtn) els.chapterCommentBtn.addEventListener('click', openChapterCommentSheet);
+    if (els.chapterJoinBtn) els.chapterJoinBtn.addEventListener('click', openChapterContribution);
     if (ttsState.systemSupported) {
       if (typeof window.speechSynthesis.addEventListener === 'function') {
         window.speechSynthesis.addEventListener('voiceschanged', refreshTtsVoiceSelect);
@@ -2990,7 +3645,7 @@
         pairing = {
           ok: true,
           readerId: auth.readerId,
-          record: { remark: auth.remark || '', personal: Boolean(auth.personal) }
+          record: { remark: auth.remark || '', personal: Boolean(auth.personal), role: auth.role || 'reader' }
         };
       }
       if (!pairing.ok) {
@@ -3008,6 +3663,7 @@
       const record = pairing.record || {};
       auth.remark = record.remark || '';
       auth.personal = Boolean(record.personal);
+      auth.role = record.role || 'reader';
       applyBranding(record);
       state.auth = auth;
       state.auth.branch = auth.branch || 'main';

@@ -187,6 +187,40 @@
   .history-box .review-note { background: var(--card); }
   .history-version-head { font-size: 11.5px; color: var(--muted); margin: 12px 0 0; }
   .review-warning { color: #b3402f; }
+  .settled-badge { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; color: #237f74; font-size: 11px; font-weight: 600; vertical-align: middle; }
+  .author-state-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .author-state-row button, .adoption-row button { padding: 5px 10px; font-size: 11.5px; border-radius: 8px; }
+  .adoption-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .adoption-row select { padding: 5px 8px; font-size: 11.5px; border-radius: 8px; }
+  .adoption-row .who { color: var(--ink); font-weight: 600; }
+  .sentence-comment { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: var(--card); border-left: 3px solid var(--accent); font-size: 13px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .sentence-comment b { color: var(--accent); font-weight: 600; }
+  .chapter-comment-block { margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px; background: var(--bg); }
+  .chapter-comment-block h4 { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); letter-spacing: .06em; font-weight: 600; }
+  .chapter-comment-item { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.8; }
+  .chapter-comment-item:first-of-type { border-top: 0; padding-top: 0; }
+  .chapter-comment-item .who { font-weight: 600; color: var(--accent); }
+  .chapter-comment-item .text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 14px 0; }
+  .stat-card { padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); text-align: center; cursor: pointer; }
+  .stat-card:hover { border-color: var(--accent); }
+  .stat-card strong { display: block; font-size: 24px; color: var(--accent); line-height: 1.3; }
+  .stat-card span { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+  .stat-section { margin-top: 16px; }
+  .stat-section h3 { font-size: 14px; margin: 0 0 8px; }
+  .stat-list { display: flex; flex-direction: column; gap: 8px; }
+  .stat-row { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; cursor: pointer; }
+  .stat-row:hover { border-color: var(--accent); }
+  .stat-row .name { font-size: 13.5px; font-weight: 600; }
+  .stat-row .meta { font-size: 11.5px; color: var(--muted); line-height: 1.7; }
+  .stat-row .num { font-size: 13px; color: var(--accent); font-weight: 700; }
+  .profile-block { margin-top: 14px; }
+  .profile-block h3 { font-size: 13px; color: var(--muted); letter-spacing: .06em; margin: 16px 0 8px; }
+  .pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 11.5px; color: var(--muted); }
+  .pill.done { border-color: currentColor; color: #237f74; }
+  .status-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; font-size: 11px; font-weight: 600; }
+  .status-adopted { color: #237f74; } .status-partial { color: #3f6fa8; } .status-rejected { color: #8b7479; } .status-pending { color: #b36b12; }
   #copyDashBtn.copied { color: #237f74; border-color: currentColor; }
   #copyDashBtn.copy-failed { color: #b3402f; border-color: currentColor; }
   @media (max-width: 520px) {
@@ -229,7 +263,9 @@
       <div class="success hidden" id="banner"></div>
       <div class="tabs" role="tablist" aria-label="圈注视图">
         <button type="button" class="tab-btn active" id="tabReview" role="tab" aria-selected="true">按书审阅</button>
-        <button type="button" class="tab-btn" id="tabReaders" role="tab" aria-selected="false">按读者管理</button>
+        <button type="button" class="tab-btn" id="tabReaders" role="tab" aria-selected="false">按读者</button>
+        <button type="button" class="tab-btn" id="tabManage" role="tab" aria-selected="false">读者管理</button>
+        <button type="button" class="tab-btn" id="tabStats" role="tab" aria-selected="false">统计大屏</button>
       </div>
     </div>
 
@@ -277,16 +313,30 @@
           <button id="reviewCopySelectedBtn" type="button" disabled>复制所选审稿包</button>
           <button id="reviewDownloadSelectedBtn" type="button" class="ghost" disabled>下载所选 .md</button>
           <button id="reviewClearSelectedBtn" type="button" class="ghost">清空选择</button>
+          <button id="reviewImportAdoptionsBtn" type="button" class="ghost">导入采纳记录</button>
+          <input id="adoptionFileInput" type="file" accept=".json,application/json" hidden>
         </div>
         <p class="hint">审稿包始终包含所选章节当前版本的全部圈注，不受上方筛选影响；历史版本只可在后台查看，不进入审稿包。</p>
       </div>
       <div id="reviewList"></div>
     </section>
+    <section id="profilePanel" class="hidden">
+      <div class="card review-toolbar">
+        <div class="toolbar-grid">
+          <label for="profileReader">读者<select id="profileReader"></select></label>
+        </div>
+        <p class="hint">只读视图：查看这位读者跨书、跨版本的圈注、评语、标签偏好、采纳与贡献轨迹，不在这里修改。</p>
+      </div>
+      <div id="profileContent"></div>
+    </section>
     <section id="readerPanel" class="hidden">
       <div id="list"></div>
     </section>
+    <section id="statsPanel" class="hidden">
+      <div id="statsContent"></div>
+    </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261230i">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231a">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -305,15 +355,17 @@
   var PREFIX_READ = 'my-novel-reader-';
   var PREFIX_FEEDBACK = 'my-novel-feedback-';
   var LABELS = [
-    { id: 'hard', name: '读着费劲' },
-    { id: 'weird', name: '说法奇怪' },
-    { id: 'contradict', name: '前后矛盾' },
-    { id: 'repeat', name: '重复啰嗦' },
-    { id: 'weak', name: '力度不够' },
-    { id: 'settled', name: '改法已定' }
+    { id: 'hard', name: '读着费劲', desc: '句子绕、断句不顺、指代不清' },
+    { id: 'weird', name: '说法奇怪', desc: '出戏、AI 味、用词或视角不自然' },
+    { id: 'contradict', name: '前后矛盾', desc: '和设定、上文或时间线对不上' },
+    { id: 'repeat', name: '重复啰嗦', desc: '信息重复、灌水、节奏拖' },
+    { id: 'weak', name: '力度不够', desc: '冲突、情绪或台词没打出来' }
   ];
   var LABEL_MAP = {};
   LABELS.forEach(function (label) { LABEL_MAP[label.id] = label; });
+  var SETTLED_NAME = '改法已定';
+  var ADOPTION_STATUS = { adopted: '已采纳', partial: '部分采纳', rejected: '未采纳', pending: '待处理' };
+  var ADOPTION_ORDER = ['adopted', 'partial', 'rejected', 'pending'];
   var $ = function (id) { return document.getElementById(id); };
   var tokenInput = $('tokenInput');
   var authCard = $('authCard');
@@ -323,6 +375,11 @@
   var list = $('list');
   var reviewPanel = $('reviewPanel');
   var readerPanel = $('readerPanel');
+  var profilePanel = $('profilePanel');
+  var profileContent = $('profileContent');
+  var profileReader = $('profileReader');
+  var statsPanel = $('statsPanel');
+  var statsContent = $('statsContent');
   var reviewList = $('reviewList');
   var loadError = $('loadError');
   var banner = $('banner');
@@ -339,8 +396,13 @@
     vaultSha: null,
     files: [],
     versions: { version: 1, files: {} },
+    adoptions: { version: 1, records: [] },
+    adoptionsSha: null,
+    authorStates: { version: 1, items: {} },
+    authorStatesSha: null,
     groups: [],
     activeTab: 'review',
+    profileReaderId: '',
     expandedChapters: {},
     selectedChapters: {},
     filters: { book: 'all', label: 'all', reader: 'all', keyword: '', sort: 'chapter' },
@@ -365,8 +427,13 @@
     state.vaultSha = null;
     state.files = [];
     state.versions = { version: 1, files: {} };
+    state.adoptions = { version: 1, records: [] };
+    state.adoptionsSha = null;
+    state.authorStates = { version: 1, items: {} };
+    state.authorStatesSha = null;
     state.groups = [];
     state.activeTab = 'review';
+    state.profileReaderId = '';
     state.expandedChapters = {};
     state.selectedChapters = {};
     state.filters = { book: 'all', label: 'all', reader: 'all', keyword: '', sort: 'chapter' };
@@ -470,6 +537,47 @@
   }
   function versionShort(version) {
     return version ? String(version).slice(0, 7) : '未登记';
+  }
+  function noteLabels(note) {
+    if (!note) return [];
+    var ids = Array.isArray(note.labels) ? note.labels.slice() : (note.labelId ? [note.labelId] : []);
+    return ids.filter(function (id) { return Boolean(LABEL_MAP[id]); });
+  }
+  function noteComment(note) {
+    return String((note && note.comment) || '').trim();
+  }
+  function noteHasContent(note) {
+    return noteLabels(note).length > 0 || !!noteComment(note);
+  }
+  function chapterCommentOfFile(file) {
+    var cc = file && file.chapterComment;
+    var text = String((cc && cc.text) || '').trim();
+    return text ? { text: text, updatedAt: cc.updatedAt || file.updatedAt || '', chapterSha: cc.chapterSha || file.version || '' } : null;
+  }
+  function contributionKey(readerId, book, chapterPath, version, subIndex, sentenceIndex, scope) {
+    return [readerId, book, chapterPath, version || '', Number(subIndex) || 0, Number(sentenceIndex) || 0, scope || 'sentence'].join('|');
+  }
+  function adoptionKeyOf(rec) {
+    return contributionKey(rec.readerId, rec.book, rec.chapterPath, rec.chapterSha, rec.subIndex, rec.sentenceIndex, rec.scope);
+  }
+  function authorStateKey(book, chapterPath, version, subIndex, sentenceIndex) {
+    return [book, chapterPath, version || '', Number(subIndex) || 0, Number(sentenceIndex) || 0].join('|');
+  }
+  function findAdoption(readerId, book, chapterPath, version, subIndex, sentenceIndex, scope) {
+    var key = contributionKey(readerId, book, chapterPath, version, subIndex, sentenceIndex, scope);
+    var found = null;
+    (state.adoptions.records || []).forEach(function (rec) {
+      if (rec && adoptionKeyOf(rec) === key) found = rec;
+    });
+    return found;
+  }
+  function adoptionStatusOf(readerId, book, chapterPath, version, subIndex, sentenceIndex, scope) {
+    var rec = findAdoption(readerId, book, chapterPath, version, subIndex, sentenceIndex, scope);
+    return rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending';
+  }
+  function isSettled(book, chapterPath, version, subIndex, sentenceIndex) {
+    var item = state.authorStates.items[authorStateKey(book, chapterPath, version, subIndex, sentenceIndex)];
+    return Boolean(item && item.settled);
   }
   function flash(message, isError) {
     banner.textContent = message || '';
@@ -598,6 +706,58 @@
     state.versionsSha = data.sha || null;
   }
 
+  async function loadAdoptions() {
+    var res = await api('/contents/adoptions.json?ref=main', { allow404: true });
+    if (!res) {
+      state.adoptions = { version: 1, records: [] };
+      state.adoptionsSha = null;
+      return;
+    }
+    var data = await res.json();
+    var parsed = null;
+    try { parsed = JSON.parse(base64ToUtf8(data.content)); } catch (_) { parsed = null; }
+    state.adoptions = { version: 1, records: (parsed && Array.isArray(parsed.records)) ? parsed.records : [] };
+    state.adoptionsSha = data.sha || null;
+  }
+
+  async function saveAdoptions(message) {
+    var body = {
+      message: message,
+      content: utf8ToBase64(JSON.stringify({ version: 1, records: state.adoptions.records }, null, 2)),
+      branch: 'main'
+    };
+    if (state.adoptionsSha) body.sha = state.adoptionsSha;
+    var res = await api('/contents/adoptions.json', { method: 'PUT', body: body });
+    var data = await res.json();
+    if (data && data.content && data.content.sha) state.adoptionsSha = data.content.sha;
+  }
+
+  async function loadAuthorStates() {
+    var res = await api('/contents/author-states.json?ref=main', { allow404: true });
+    if (!res) {
+      state.authorStates = { version: 1, items: {} };
+      state.authorStatesSha = null;
+      return;
+    }
+    var data = await res.json();
+    var parsed = null;
+    try { parsed = JSON.parse(base64ToUtf8(data.content)); } catch (_) { parsed = null; }
+    state.authorStates = { version: 1, items: (parsed && parsed.items && typeof parsed.items === 'object') ? parsed.items : {} };
+    state.authorStatesSha = data.sha || null;
+  }
+
+  async function saveAuthorStates(message) {
+    var body = {
+      message: message,
+      content: utf8ToBase64(JSON.stringify({ version: 1, items: state.authorStates.items }, null, 2)),
+      branch: 'main'
+    };
+    if (state.authorStatesSha) body.sha = state.authorStatesSha;
+    var res = await api('/contents/author-states.json', { method: 'PUT', body: body });
+    var data = await res.json();
+    if (data && data.content && data.content.sha) state.authorStatesSha = data.content.sha;
+  }
+
   async function loadAll() {
     loadError.classList.add('hidden');
     summary.textContent = '正在读取…';
@@ -610,7 +770,7 @@
       var blobs = (tree.tree || []).filter(function (item) {
         return item.type === 'blob' && /^annotations\/[^/]+\/.+\.json$/.test(item.path);
       });
-      await Promise.all([loadRegistry(), loadVault(), loadVersions()]);
+      await Promise.all([loadRegistry(), loadVault(), loadVersions(), loadAdoptions(), loadAuthorStates()]);
       var files = [];
       var total = blobs.length;
       var done = 0;
@@ -638,7 +798,8 @@
               chapterFile: parsed.chapterFile || '',
               chapterTitle: parsed.chapterTitle || '',
               chapterPath: parsed.chapterPath || '',
-              annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
+            annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
+            chapterComment: parsed.chapterComment || null,
               updatedAt: parsed.updatedAt || '',
               version: version,
               chapterSha: version,
@@ -653,6 +814,7 @@
       for (var w = 0; w < Math.max(1, concurrency); w++) workers.push(fetchOne());
       await Promise.all(workers);
       state.files = files;
+      state.activeTab = tabFromHash();
       render();
     } catch (err) {
       if (err && (err.status === 401 || err.status === 403 || err.status === 404)) {
@@ -799,6 +961,12 @@
       personalBadge.textContent = '专属书房';
       name.appendChild(personalBadge);
     }
+    if (record && record.role === 'author') {
+      var authorBadge = document.createElement('span');
+      authorBadge.className = 'badge badge-personal';
+      authorBadge.textContent = '作者';
+      name.appendChild(authorBadge);
+    }
     var idLine = document.createElement('div');
     idLine.className = 'reader-id';
     var idText = '匿名编号 ' + readerId + ' · ' + chapterCount + ' 章有当前圈注 · ' + noteCount + ' 处当前圈注';
@@ -825,6 +993,18 @@
       personalBtn.textContent = record.personal ? '取消专属书房' : '设为专属书房';
       personalBtn.addEventListener('click', function () { togglePersonal(readerId); });
       actions.appendChild(personalBtn);
+      var roleBtn = document.createElement('button');
+      roleBtn.type = 'button';
+      roleBtn.className = 'ghost';
+      roleBtn.textContent = record.role === 'author' ? '取消作者角色' : '设为作者';
+      roleBtn.addEventListener('click', function () { toggleRole(readerId); });
+      actions.appendChild(roleBtn);
+      var disableBtn = document.createElement('button');
+      disableBtn.type = 'button';
+      disableBtn.className = 'ghost';
+      disableBtn.textContent = '停用';
+      disableBtn.addEventListener('click', function () { disableReader(readerId); });
+      actions.appendChild(disableBtn);
       var migrateBtn = document.createElement('button');
       migrateBtn.type = 'button';
       migrateBtn.className = 'ghost';
@@ -891,17 +1071,26 @@
       card.appendChild(sourceLine);
     }
     file.annotations.forEach(function (note) {
+      if (!noteHasContent(note)) return;
       var block = document.createElement('div');
       block.className = 'note';
-      if (note.label) {
+      noteLabels(note).forEach(function (labelId) {
         var label = document.createElement('span');
-        label.className = 'note-label' + (note.labelId ? ' label-' + note.labelId : '');
-        label.textContent = note.label;
+        label.className = 'note-label label-' + labelId;
+        label.style.marginRight = '5px';
+        label.textContent = LABEL_MAP[labelId].name;
         block.appendChild(label);
-      }
+      });
       var text = document.createElement('div');
       text.className = 'note-text';
       text.textContent = note.text || '';
+      var commentText = noteComment(note);
+      if (commentText) {
+        var commentLine = document.createElement('div');
+        commentLine.className = 'note-meta';
+        commentLine.textContent = '评语：' + commentText;
+        text.appendChild(commentLine);
+      }
       var meta = document.createElement('div');
       meta.className = 'note-meta';
       var parts = [];
@@ -911,6 +1100,19 @@
       block.append(text, meta);
       card.appendChild(block);
     });
+    var fileComment = chapterCommentOfFile(file);
+    if (fileComment) {
+      var ccBlock = document.createElement('div');
+      ccBlock.className = 'note';
+      var ccLabel = document.createElement('div');
+      ccLabel.className = 'note-meta';
+      ccLabel.textContent = '章级评语（章尾）';
+      var ccText = document.createElement('div');
+      ccText.className = 'note-text';
+      ccText.textContent = fileComment.text;
+      ccBlock.append(ccLabel, ccText);
+      card.appendChild(ccBlock);
+    }
     return card;
   }
 
@@ -935,14 +1137,20 @@
   function collectReaderIds(files) {
     var ids = [];
     (files || []).forEach(function (file) {
-      if (file.readerId && file.annotations && file.annotations.length) ids.push(file.readerId);
+      if (!file.readerId) return;
+      if ((file.annotations && file.annotations.length) || chapterCommentOfFile(file)) ids.push(file.readerId);
     });
     return uniqueStrings(ids);
   }
   function countNotes(files) {
     var total = 0;
-    (files || []).forEach(function (file) { total += (file.annotations || []).length; });
+    (files || []).forEach(function (file) {
+      (file.annotations || []).forEach(function (note) { if (note && noteHasContent(note)) total++; });
+    });
     return total;
+  }
+  function countChapterComments(files) {
+    return (files || []).filter(function (file) { return !!chapterCommentOfFile(file); }).length;
   }
   function latestActivityOf(files) {
     var latest = '';
@@ -952,6 +1160,8 @@
         var time = String(note.markedAt || note.updatedAt || file.updatedAt || '');
         if (time > latest) latest = time;
       });
+      var cc = chapterCommentOfFile(file);
+      if (cc && String(cc.updatedAt || '') > latest) latest = String(cc.updatedAt || '');
     });
     return latest;
   }
@@ -971,7 +1181,7 @@
     (files || []).forEach(function (file) {
       var readerId = file.readerId || '';
       (file.annotations || []).forEach(function (note) {
-        if (!note) return;
+        if (!note || !noteHasContent(note)) return;
         var subIndex = Number(note.subIndex) || 0;
         var sentenceIndex = Number(note.sentenceIndex) || 0;
         var key = subIndex + '|' + sentenceIndex;
@@ -979,27 +1189,35 @@
         if (!item) {
           item = map[key] = {
             key: key, subIndex: subIndex, sentenceIndex: sentenceIndex, text: note.text || '',
-            labels: {}, readers: {}, firstAt: '', lastAt: ''
+            labels: {}, readers: {}, comments: {}, firstAt: '', lastAt: ''
           };
         }
         if (!item.text && note.text) item.text = note.text;
-        var labelId = note.labelId || ('unknown:' + (note.label || ''));
-        var entry = item.labels[labelId];
-        if (!entry) {
-          entry = item.labels[labelId] = {
-            id: labelId,
-            name: note.label || (LABEL_MAP[labelId] && LABEL_MAP[labelId].name) || labelId,
-            readers: {}, firstAt: '', lastAt: ''
-          };
-        }
         var time = String(note.markedAt || note.updatedAt || file.updatedAt || '');
-        if (!entry.readers[readerId]) {
-          entry.readers[readerId] = { markedAt: time, remark: remarkOf(readerId) };
-        } else if (time > String(entry.readers[readerId].markedAt || '')) {
-          entry.readers[readerId].markedAt = time;
+        noteLabels(note).forEach(function (labelId) {
+          var entry = item.labels[labelId];
+          if (!entry) {
+            entry = item.labels[labelId] = {
+              id: labelId,
+              name: LABEL_MAP[labelId].name,
+              readers: {}, firstAt: '', lastAt: ''
+            };
+          }
+          if (!entry.readers[readerId]) {
+            entry.readers[readerId] = { markedAt: time, remark: remarkOf(readerId) };
+          } else if (time > String(entry.readers[readerId].markedAt || '')) {
+            entry.readers[readerId].markedAt = time;
+          }
+          if (!entry.firstAt || (time && time < entry.firstAt)) entry.firstAt = time;
+          if (!entry.lastAt || time > entry.lastAt) entry.lastAt = time;
+        });
+        var commentText = noteComment(note);
+        if (commentText) {
+          var existingComment = item.comments[readerId];
+          if (!existingComment || String(time) >= String(existingComment.updatedAt || '')) {
+            item.comments[readerId] = { text: commentText, updatedAt: time, remark: remarkOf(readerId) };
+          }
         }
-        if (!entry.firstAt || (time && time < entry.firstAt)) entry.firstAt = time;
-        if (!entry.lastAt || time > entry.lastAt) entry.lastAt = time;
         if (!item.readers[readerId]) item.readers[readerId] = true;
         if (!item.firstAt || (time && time < item.firstAt)) item.firstAt = time;
         if (!item.lastAt || time > item.lastAt) item.lastAt = time;
@@ -1010,17 +1228,64 @@
       .map(function (item) {
         item.labelList = Object.keys(item.labels).map(function (id) { return item.labels[id]; }).sort(sortSentenceLabels);
         item.readerList = Object.keys(item.readers);
+        item.commentList = Object.keys(item.comments).map(function (readerId) {
+          var comment = item.comments[readerId];
+          return { readerId: readerId, remark: comment.remark, text: comment.text, updatedAt: comment.updatedAt };
+        });
         return item;
       });
+  }
+  function collectChapterComments(files) {
+    var map = {};
+    (files || []).forEach(function (file) {
+      var cc = chapterCommentOfFile(file);
+      if (!cc) return;
+      var readerId = file.readerId || '';
+      var current = map[readerId];
+      if (!current || String(cc.updatedAt || '') >= String(current.updatedAt || '')) {
+        map[readerId] = {
+          readerId: readerId,
+          remark: remarkOf(readerId),
+          text: cc.text,
+          updatedAt: cc.updatedAt || ''
+        };
+      }
+    });
+    return Object.keys(map).map(function (id) { return map[id]; }).sort(function (a, b) {
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    });
+  }
+  function mergeAuthorStateSentences(group, sentences, version) {
+    var map = {};
+    (sentences || []).forEach(function (sentence) { map[sentence.key] = sentence; });
+    var versionStr = String(version || '');
+    Object.keys(state.authorStates.items || {}).forEach(function (key) {
+      var item = state.authorStates.items[key];
+      if (!item || !item.settled) return;
+      if (item.book !== group.book || item.chapterPath !== group.chapterPath) return;
+      if (String(item.chapterSha || '') !== versionStr) return;
+      var sKey = (Number(item.subIndex) || 0) + '|' + (Number(item.sentenceIndex) || 0);
+      if (map[sKey]) return;
+      var time = item.updatedAt || '';
+      map[sKey] = {
+        key: sKey, subIndex: Number(item.subIndex) || 0, sentenceIndex: Number(item.sentenceIndex) || 0,
+        text: item.text || '', labels: {}, readers: {}, comments: {}, firstAt: time, lastAt: time,
+        labelList: [], readerList: [], commentList: [], authorOnly: true
+      };
+    });
+    return Object.keys(map).map(function (key) { return map[key]; }).sort(function (a, b) {
+      return (a.subIndex - b.subIndex) || (a.sentenceIndex - b.sentenceIndex);
+    });
   }
   function labelStatsForFiles(files) {
     var stats = {};
     LABELS.forEach(function (label) { stats[label.id] = { id: label.id, name: label.name, count: 0 }; });
     (files || []).forEach(function (file) {
       (file.annotations || []).forEach(function (note) {
-        var id = note.labelId || ('unknown:' + (note.label || ''));
-        if (!stats[id]) stats[id] = { id: id, name: note.label || id, count: 0 };
-        stats[id].count++;
+        noteLabels(note).forEach(function (id) {
+          if (!stats[id]) stats[id] = { id: id, name: LABEL_MAP[id].name, count: 0 };
+          stats[id].count++;
+        });
       });
     });
     return Object.keys(stats).map(function (id) { return stats[id]; })
@@ -1089,8 +1354,10 @@
       var titleSource = group.currentFiles.concat(group.historyFiles, group.legacyFiles)
         .filter(function (file) { return !!file.chapterTitle; }).sort(byUpdatedDesc)[0];
       group.title = titleSource ? titleSource.chapterTitle : (group.chapterFile || '未命名章节');
-      group.currentSentences = buildSentenceGroups(group.currentFiles);
+      group.currentSentences = mergeAuthorStateSentences(group, buildSentenceGroups(group.currentFiles), group.currentVersion);
       group.currentNoteCount = countNotes(group.currentFiles);
+      group.currentChapterComments = collectChapterComments(group.currentFiles);
+      group.currentChapterCommentCount = countChapterComments(group.currentFiles);
       group.currentReaderIds = collectReaderIds(group.currentFiles);
       group.latestAt = latestActivityOf(group.files);
       group.historyVersions = [];
@@ -1106,13 +1373,16 @@
       });
       group.historyVersions = Object.keys(byVersion).map(function (version) {
         var item = byVersion[version];
-        item.sentences = buildSentenceGroups(item.files);
+        item.sentences = mergeAuthorStateSentences(group, buildSentenceGroups(item.files), item.version);
         item.noteCount = countNotes(item.files);
+        item.chapterComments = collectChapterComments(item.files);
+        item.chapterCommentCount = countChapterComments(item.files);
         item.readerIds = collectReaderIds(item.files);
         return item;
       }).sort(function (a, b) { return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); });
-      group.legacySentences = buildSentenceGroups(group.legacyFiles);
+      group.legacySentences = mergeAuthorStateSentences(group, buildSentenceGroups(group.legacyFiles), '');
       group.legacyNoteCount = countNotes(group.legacyFiles);
+      group.legacyChapterComments = collectChapterComments(group.legacyFiles);
       group.historyNoteCount = countNotes(group.historyFiles) + group.legacyNoteCount;
     });
 
@@ -1130,7 +1400,8 @@
   }
   function noteMatchesKeyword(note, file, keyword) {
     if (!keyword) return true;
-    var haystack = [note.text, note.label, remarkOf(file.readerId)].join(' ').toLowerCase();
+    var labelNames = noteLabels(note).map(function (id) { return LABEL_MAP[id].name; });
+    var haystack = [note.text, noteComment(note), labelNames.join(' '), remarkOf(file.readerId)].join(' ').toLowerCase();
     return haystack.indexOf(keyword) !== -1;
   }
   function filtersAreActive() {
@@ -1142,8 +1413,7 @@
     var filteredFiles = [];
     (files || []).forEach(function (file) {
       var annotations = (file.annotations || []).filter(function (note) {
-        var labelId = note.labelId || ('unknown:' + (note.label || ''));
-        if (labelFilter !== 'all' && labelId !== labelFilter) return false;
+        if (labelFilter !== 'all' && noteLabels(note).indexOf(labelFilter) === -1) return false;
         if (readerFilter !== 'all' && file.readerId !== readerFilter) return false;
         if (keyword && !chapterMatched && !noteMatchesKeyword(note, file, keyword)) return false;
         return true;
@@ -1172,9 +1442,10 @@
         (file.annotations || []).forEach(function (note) {
           if (readerFilter !== 'all' && file.readerId !== readerFilter) return;
           if (keyword && !chapterMatched && !noteMatchesKeyword(note, file, keyword)) return;
-          var id = note.labelId || ('unknown:' + (note.label || ''));
-          if (counts[id] === undefined) counts[id] = 0;
-          counts[id]++;
+          noteLabels(note).forEach(function (id) {
+            if (counts[id] === undefined) counts[id] = 0;
+            counts[id]++;
+          });
         });
       });
     });
@@ -1192,7 +1463,91 @@
   function readerNamesFromIds(ids) {
     return (ids || []).map(function (id) { return remarkOf(id); });
   }
-  function renderReviewSentenceNodes(sentences) {
+  function renderAdoptionRow(group, version, sentence, readerId, scope) {
+    var row = document.createElement('div');
+    row.className = 'adoption-row';
+    var who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = remarkOf(readerId);
+    row.appendChild(who);
+    var label = document.createElement('span');
+    label.textContent = '处理：';
+    row.appendChild(label);
+    var select = document.createElement('select');
+    ADOPTION_ORDER.forEach(function (status) {
+      var option = document.createElement('option');
+      option.value = status;
+      option.textContent = ADOPTION_STATUS[status];
+      select.appendChild(option);
+    });
+    select.value = adoptionStatusOf(readerId, group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex, scope);
+    select.setAttribute('aria-label', '设置 ' + remarkOf(readerId) + ' 的采纳状态');
+    select.addEventListener('change', function () {
+      setAdoption({
+        readerId: readerId, book: group.book, chapterPath: group.chapterPath,
+        chapterFile: group.chapterFile, chapterTitle: group.title,
+        version: version, subIndex: sentence.subIndex, sentenceIndex: sentence.sentenceIndex,
+        scope: scope, text: scope === 'chapter' ? sentence.text : sentence.text,
+        status: select.value
+      });
+    });
+    row.appendChild(select);
+    return row;
+  }
+
+  async function setAdoption(opts) {
+    var key = contributionKey(opts.readerId, opts.book, opts.chapterPath, opts.version, opts.subIndex, opts.sentenceIndex, opts.scope);
+    var records = state.adoptions.records || (state.adoptions.records = []);
+    var found = null;
+    records.forEach(function (rec) { if (rec && adoptionKeyOf(rec) === key) found = rec; });
+    var now = new Date().toISOString();
+    if (!found) {
+      found = {
+        readerId: opts.readerId, book: opts.book, chapterPath: opts.chapterPath,
+        chapterFile: opts.chapterFile || '', chapterTitle: opts.chapterTitle || '',
+        chapterSha: opts.version || '', subIndex: Number(opts.subIndex) || 0,
+        sentenceIndex: Number(opts.sentenceIndex) || 0, scope: opts.scope || 'sentence'
+      };
+      records.push(found);
+    }
+    found.status = opts.status;
+    found.text = opts.text || '';
+    found.chapterFile = opts.chapterFile || found.chapterFile || '';
+    found.chapterTitle = opts.chapterTitle || found.chapterTitle || '';
+    found.updatedAt = now;
+    try {
+      await saveAdoptions('adoption: ' + opts.book + ' / ' + (opts.chapterTitle || opts.chapterFile || '') + ' / ' + remarkOf(opts.readerId) + ' = ' + opts.status);
+      flash('已记录「' + remarkOf(opts.readerId) + '」的处理状态：' + ADOPTION_STATUS[opts.status]);
+      render();
+    } catch (err) {
+      flash('采纳状态没有保存，请刷新后重试。', true);
+      await loadAll();
+    }
+  }
+
+  async function toggleSettled(group, version, sentence) {
+    var key = authorStateKey(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+    var now = new Date().toISOString();
+    var next = !(state.authorStates.items[key] && state.authorStates.items[key].settled);
+    if (next) {
+      state.authorStates.items[key] = {
+        settled: true, updatedAt: now, book: group.book, chapterPath: group.chapterPath,
+        chapterSha: version || '', subIndex: sentence.subIndex, sentenceIndex: sentence.sentenceIndex
+      };
+    } else {
+      delete state.authorStates.items[key];
+    }
+    try {
+      await saveAuthorStates('author-state: ' + group.book + ' / ' + (group.title || group.chapterFile) + ' / ' + (next ? 'settled' : 'clear'));
+      flash(next ? '已标记为「改法已定」。' : '已取消「改法已定」。');
+      render();
+    } catch (err) {
+      flash('改法已定没有保存，请刷新后重试。', true);
+      await loadAll();
+    }
+  }
+
+  function renderReviewSentenceNodes(sentences, group, version) {
     var fragment = document.createDocumentFragment();
     (sentences || []).forEach(function (sentence) {
       var block = document.createElement('div');
@@ -1213,6 +1568,44 @@
         row.append(badge, names);
         block.appendChild(row);
       });
+      (sentence.commentList || []).forEach(function (comment) {
+        var commentBox = document.createElement('div');
+        commentBox.className = 'sentence-comment';
+        var who = document.createElement('b');
+        who.textContent = comment.remark || remarkOf(comment.readerId);
+        commentBox.appendChild(who);
+        commentBox.appendChild(document.createTextNode('：' + comment.text));
+        block.appendChild(commentBox);
+      });
+      if (group) {
+        var settled = isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+        var stateRow = document.createElement('div');
+        stateRow.className = 'author-state-row';
+        if (settled) {
+          var badgeSettled = document.createElement('span');
+          badgeSettled.className = 'settled-badge';
+          badgeSettled.textContent = SETTLED_NAME;
+          stateRow.appendChild(badgeSettled);
+        }
+        var settledBtn = document.createElement('button');
+        settledBtn.type = 'button';
+        settledBtn.className = 'ghost';
+        settledBtn.textContent = settled ? '取消改法已定' : '标记改法已定（仅作者可见）';
+        settledBtn.addEventListener('click', function () { toggleSettled(group, version, sentence); });
+        stateRow.appendChild(settledBtn);
+        block.appendChild(stateRow);
+
+        var readerIds = {};
+        (sentence.labelList || []).forEach(function (label) {
+          Object.keys(label.readers || {}).forEach(function (id) { readerIds[id] = true; });
+        });
+        (sentence.commentList || []).forEach(function (comment) { readerIds[comment.readerId] = true; });
+        Object.keys(readerIds).sort(function (a, b) {
+          return remarkOf(a).localeCompare(remarkOf(b), 'zh-CN');
+        }).forEach(function (readerId) {
+          block.appendChild(renderAdoptionRow(group, version, sentence, readerId, 'sentence'));
+        });
+      }
       var meta = document.createElement('div');
       meta.className = 'review-note-meta';
       var times = [];
@@ -1224,14 +1617,54 @@
     });
     return fragment;
   }
-  function makeReviewDetails(summaryText, sentences) {
+  function makeReviewDetails(summaryText, sentences, group, version) {
     var details = document.createElement('details');
     details.className = 'history-box';
     var summaryNode = document.createElement('summary');
     summaryNode.textContent = summaryText;
     details.appendChild(summaryNode);
-    details.appendChild(renderReviewSentenceNodes(sentences));
+    details.appendChild(renderReviewSentenceNodes(sentences, group, version));
     return details;
+  }
+  function renderChapterCommentBlock(comments, group, version, editable) {
+    if (!comments || !comments.length) return null;
+    var wrap = document.createElement('div');
+    wrap.className = 'chapter-comment-block';
+    var title = document.createElement('h4');
+    title.textContent = '章级评语（章尾）';
+    wrap.appendChild(title);
+    comments.forEach(function (comment) {
+      var item = document.createElement('div');
+      item.className = 'chapter-comment-item';
+      var who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = comment.remark || remarkOf(comment.readerId);
+      item.appendChild(who);
+      var text = document.createElement('div');
+      text.className = 'text';
+      text.textContent = comment.text;
+      item.appendChild(text);
+      if (editable) {
+        item.appendChild(renderAdoptionRow(group, version, { subIndex: 0, sentenceIndex: -1, text: comment.text }, comment.readerId, 'chapter'));
+      }
+      wrap.appendChild(item);
+    });
+    return wrap;
+  }
+  function filterChapterComments(comments, group) {
+    var readerFilter = state.filters.reader;
+    var keyword = keywordLower();
+    return (comments || []).filter(function (comment) {
+      if (readerFilter !== 'all' && comment.readerId !== readerFilter) return false;
+      if (keyword) {
+        var chapterMatched = chapterMatchesKeyword(group, keyword);
+        if (!chapterMatched) {
+          var haystack = [comment.text, remarkOf(comment.readerId)].join(' ').toLowerCase();
+          if (haystack.indexOf(keyword) === -1) return false;
+        }
+      }
+      return true;
+    });
   }
   function renderChapterCard(group, currentSentences, chapterMatched) {
     var card = document.createElement('article');
@@ -1244,7 +1677,7 @@
     checkbox.type = 'checkbox';
     checkbox.className = 'chapter-check';
     checkbox.checked = Boolean(state.selectedChapters[group.id]);
-    checkbox.disabled = group.currentNoteCount === 0;
+    checkbox.disabled = group.currentNoteCount === 0 && group.currentChapterCommentCount === 0;
     checkbox.setAttribute('aria-label', '选择这一章生成审稿包');
     checkbox.addEventListener('change', function () {
       if (checkbox.checked) state.selectedChapters[group.id] = true;
@@ -1264,12 +1697,13 @@
     meta.className = 'review-meta';
     var metaParts = [
       '当前版本 ' + versionShort(group.currentVersion),
-      group.currentNoteCount + ' 处圈注',
+      group.currentNoteCount + ' 条句级意见',
+      group.currentChapterCommentCount + ' 条章级评语',
       group.currentReaderIds.length + ' 位读者'
     ];
     if (group.currentUpdatedAt) metaParts.push('更新于 ' + formatTime(group.currentUpdatedAt));
-    if (group.currentNoteCount === 0) metaParts.push('当前版本暂无圈注');
-    if (group.historyNoteCount) metaParts.push('历史版本 ' + group.historyNoteCount + ' 处');
+    if (group.currentNoteCount === 0 && group.currentChapterCommentCount === 0) metaParts.push('当前版本暂无反馈');
+    if (group.historyNoteCount || group.legacyChapterComments.length) metaParts.push('历史版本 ' + (group.historyNoteCount + group.legacyChapterComments.length) + ' 条');
     meta.textContent = metaParts.join(' · ');
     if (group.versionInferred) {
       var warning = document.createElement('span');
@@ -1285,13 +1719,13 @@
     copyBtn.type = 'button';
     copyBtn.className = 'ghost';
     copyBtn.textContent = '复制审稿包';
-    copyBtn.disabled = group.currentNoteCount === 0;
+    copyBtn.disabled = group.currentNoteCount === 0 && group.currentChapterCommentCount === 0;
     copyBtn.addEventListener('click', function () { copyReviewPackage([group]); });
     var downloadBtn = document.createElement('button');
     downloadBtn.type = 'button';
     downloadBtn.className = 'ghost';
     downloadBtn.textContent = '下载 .md';
-    downloadBtn.disabled = group.currentNoteCount === 0;
+    downloadBtn.disabled = group.currentNoteCount === 0 && group.currentChapterCommentCount === 0;
     downloadBtn.addEventListener('click', function () { downloadReviewPackage([group]); });
     var expanded = Boolean(state.expandedChapters[group.id]);
     var toggleBtn = document.createElement('button');
@@ -1312,36 +1746,52 @@
       else state.expandedChapters[group.id] = true;
     });
 
-    var visibleCurrent = currentSentences || filterSentencesForReview(group.currentFiles, group, keywordLower(), chapterMatched);
+    var visibleCurrent = currentSentences || group.currentSentences || filterSentencesForReview(group.currentFiles, group, keywordLower(), chapterMatched);
     if (visibleCurrent.length) {
       var currentTitle = document.createElement('div');
       currentTitle.className = 'review-section-title';
-      currentTitle.textContent = '当前版本圈注（' + countVisibleNotes(visibleCurrent) + ' 处）';
+      currentTitle.textContent = '当前版本句级意见（' + visibleCurrent.length + ' 处）';
       body.appendChild(currentTitle);
-      body.appendChild(renderReviewSentenceNodes(visibleCurrent));
+      body.appendChild(renderReviewSentenceNodes(visibleCurrent, group, group.currentVersion || ''));
     } else {
       var empty = document.createElement('div');
       empty.className = 'review-empty';
-      empty.textContent = group.currentNoteCount === 0 ? '当前版本暂无圈注。' : '当前筛选下没有当前版本圈注。';
+      empty.textContent = group.currentNoteCount === 0 ? '当前版本暂无句级意见。' : '当前筛选下没有当前版本句级意见。';
       body.appendChild(empty);
+    }
+    var currentComments = filterChapterComments(group.currentChapterComments, group);
+    if (currentComments.length) {
+      var commentsBlock = renderChapterCommentBlock(currentComments, group, group.currentVersion || '', true);
+      if (commentsBlock) body.appendChild(commentsBlock);
     }
 
     group.historyVersions.forEach(function (versionItem) {
       var visibleHistory = filterSentencesForReview(versionItem.files, group, keywordLower(), chapterMatched);
-      if (!visibleHistory.length) return;
-      var historyCount = countVisibleNotes(visibleHistory);
-      body.appendChild(makeReviewDetails(
-        '历史版本 ' + versionShort(versionItem.version) + ' · ' + historyCount + ' 处圈注（只读）',
-        visibleHistory
-      ));
+      if (visibleHistory.length) {
+        var historyCount = countVisibleNotes(visibleHistory);
+        body.appendChild(makeReviewDetails(
+          '历史版本 ' + versionShort(versionItem.version) + ' · ' + historyCount + ' 处圈注（只读）',
+          visibleHistory, group, versionItem.version
+        ));
+      }
+      var historyComments = filterChapterComments(versionItem.chapterComments, group);
+      if (historyComments.length) {
+        var historyCommentBlock = renderChapterCommentBlock(historyComments, group, versionItem.version, false);
+        if (historyCommentBlock) body.appendChild(historyCommentBlock);
+      }
     });
     if (group.legacyFiles.length) {
       var visibleLegacy = filterSentencesForReview(group.legacyFiles, group, keywordLower(), chapterMatched);
       if (visibleLegacy.length) {
         body.appendChild(makeReviewDetails(
           '旧格式圈注（版本未登记） · ' + countVisibleNotes(visibleLegacy) + ' 处（只读）',
-          visibleLegacy
+          visibleLegacy, group, ''
         ));
+      }
+      var legacyComments = filterChapterComments(group.legacyChapterComments, group);
+      if (legacyComments.length) {
+        var legacyCommentBlock = renderChapterCommentBlock(legacyComments, group, '', false);
+        if (legacyCommentBlock) body.appendChild(legacyCommentBlock);
       }
     }
     card.appendChild(body);
@@ -1355,7 +1805,7 @@
   }
   function getSelectedGroups() {
     return state.groups.filter(function (group) {
-      return Boolean(state.selectedChapters[group.id]) && group.currentNoteCount > 0;
+      return Boolean(state.selectedChapters[group.id]) && (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0);
     });
   }
   function renderReview() {
@@ -1387,10 +1837,11 @@
       if (state.filters.book !== 'all' && group.book !== state.filters.book) return;
       var chapterMatched = chapterMatchesKeyword(group, keyword);
       var currentSentences = filterSentencesForReview(group.currentFiles, group, keyword, chapterMatched);
+      var matchingComments = filterChapterComments(group.currentChapterComments, group);
       if (activeFilters) {
-        if (currentSentences.length) visible.push({ group: group, sentences: currentSentences, chapterMatched: chapterMatched });
-      } else if (group.currentNoteCount > 0 || group.historyNoteCount > 0) {
-        visible.push({ group: group, sentences: currentSentences, chapterMatched: chapterMatched });
+        if (currentSentences.length || matchingComments.length) visible.push({ group: group, sentences: currentSentences, chapterMatched: chapterMatched });
+      } else if (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0 || group.historyNoteCount > 0 || group.legacyChapterComments.length > 0) {
+        visible.push({ group: group, sentences: null, chapterMatched: chapterMatched });
       }
     });
     visible.sort(function (a, b) {
@@ -1404,7 +1855,7 @@
     if (!visible.length) {
       var empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = state.groups.length ? '当前筛选没有匹配的圈注。' : '还没有圈注。';
+      empty.textContent = state.groups.length ? '当前筛选没有匹配的意见。' : '还没有意见。';
       reviewList.appendChild(empty);
     } else {
       visible.forEach(function (item) {
@@ -1425,7 +1876,7 @@
     var lines = [];
     var stats = labelStatsForFiles(group.currentFiles);
     var readerIds = group.currentReaderIds || [];
-    var statLine = stats.map(function (item) { return item.name + ' ' + item.count; }).join(' · ');
+    var statLine = stats.map(function (item) { return item.name + ' ' + item.count; }).join(' · ') || '暂无标签';
     var readerText = includeNames ? readerNamesFromIds(readerIds).join('、') : String(readerIds.length) + ' 位';
     if (includeNames && readerIds.length) readerText += '（' + readerIds.length + ' 位）';
     lines.push('## ' + index + '. 《' + group.book + '》' + group.title);
@@ -1434,11 +1885,12 @@
     if (group.chapterPath) lines.push('- 章节路径：' + group.chapterPath);
     lines.push('- 章节版本：' + (group.currentVersion || '未登记') + (group.versionInferred ? '（版本清单未登记，按最新圈注版本推定）' : ''));
     if (group.currentUpdatedAt) lines.push('- 版本更新时间：' + formatTime(group.currentUpdatedAt));
-    lines.push('- 圈注总数：' + group.currentNoteCount + ' 处');
+    lines.push('- 句级意见：' + group.currentNoteCount + ' 条');
+    lines.push('- 章级评语：' + group.currentChapterCommentCount + ' 条');
     lines.push('- 参与读者：' + (readerIds.length ? readerText : '0 位'));
     lines.push('- 标签统计：' + statLine);
     lines.push('');
-    lines.push('### 逐句圈注（按正文顺序）');
+    lines.push('### 逐句意见（按正文顺序）');
     lines.push('');
     (group.currentSentences || []).forEach(function (sentence, sentenceNo) {
       lines.push('#### ' + (sentenceNo + 1) + '. 原句');
@@ -1450,22 +1902,93 @@
         var who = includeNames ? readerNamesFromIds(labelReaderIds).join('、') : '';
         lines.push('- ' + label.name + '：' + (includeNames && who ? who + '（' + labelReaderIds.length + ' 人）' : labelReaderIds.length + ' 人'));
       });
+      (sentence.commentList || []).forEach(function (comment) {
+        var who = includeNames ? (comment.remark || remarkOf(comment.readerId)) : '读者';
+        lines.push('- 句级评语（' + who + '）：' + comment.text);
+      });
+      if (isSettled(group.book, group.chapterPath, group.currentVersion || '', sentence.subIndex, sentence.sentenceIndex)) {
+        lines.push('- 改法已定：作者已定（DSH 先问清作者的具体改法，不要自行替作者决定）');
+      }
       var times = [];
       if (sentence.firstAt) times.push('最早 ' + formatTime(sentence.firstAt));
       if (sentence.lastAt) times.push('最近 ' + formatTime(sentence.lastAt));
       if (times.length) lines.push('- 时间：' + times.join('，'));
       lines.push('');
     });
+    if (group.currentChapterComments && group.currentChapterComments.length) {
+      lines.push('### 章级评语（章尾，针对整章）');
+      lines.push('');
+      group.currentChapterComments.forEach(function (comment) {
+        var who = includeNames ? (comment.remark || remarkOf(comment.readerId)) : '读者';
+        lines.push('- ' + who + '：' + comment.text);
+      });
+      lines.push('');
+    }
+    var records = [];
+    (group.currentSentences || []).forEach(function (sentence) {
+      var readerIds = {};
+      (sentence.labelList || []).forEach(function (label) {
+        Object.keys(label.readers || {}).forEach(function (id) { readerIds[id] = true; });
+      });
+      (sentence.commentList || []).forEach(function (comment) { readerIds[comment.readerId] = true; });
+      Object.keys(readerIds).forEach(function (readerId) {
+        var rec = findAdoption(readerId, group.book, group.chapterPath, group.currentVersion || '', sentence.subIndex, sentence.sentenceIndex, 'sentence');
+        records.push({
+          readerId: readerId, book: group.book, chapterPath: group.chapterPath,
+          chapterSha: group.currentVersion || '', subIndex: sentence.subIndex,
+          sentenceIndex: sentence.sentenceIndex, scope: 'sentence', text: sentence.text,
+          status: rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending'
+        });
+      });
+    });
+    (group.currentChapterComments || []).forEach(function (comment) {
+      var rec = findAdoption(comment.readerId, group.book, group.chapterPath, group.currentVersion || '', 0, -1, 'chapter');
+      records.push({
+        readerId: comment.readerId, book: group.book, chapterPath: group.chapterPath,
+        chapterSha: group.currentVersion || '', subIndex: 0, sentenceIndex: -1, scope: 'chapter',
+        text: comment.text, status: rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending'
+      });
+    });
+    if (records.length) {
+      lines.push('### 采纳记录模板（JSON，人工审稿确认后回填 status）');
+      lines.push('');
+      lines.push('```json');
+      lines.push(JSON.stringify(records, null, 2));
+      lines.push('```');
+      lines.push('');
+    }
     return lines.join('\n');
   }
   function buildReviewPackage(groups, includeNames) {
-    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 && group.currentSentences.length; });
+    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 || group.currentChapterCommentCount > 0; });
     if (!usable.length) return '';
     var lines = [
       '# 审稿包',
       '',
       '- 生成时间：' + formatGeneratedAt(),
       '- 章节数：' + usable.length,
+      '- 用途：读者圈注人工审稿（不是毛颖自动审稿报告）',
+      '',
+      '## 给人工审稿（DSH）的说明',
+      '',
+      '- 读者问题标签只表示问题类别，不是改法；DSH 先结合原句、评语和上下文理解，再向作者提出建议。',
+      '- “改法已定”是作者专属状态，只有作者能在圈注后台设置；它不是问题标签，不计入读者贡献。',
+      '- DSH 不直接改稿。任何实际改稿前都要先征询作者；遇到“改法已定”，先问清作者已经确定的具体改法，不得自行替作者决定。',
+      '- 同一句有不同标签或不同读者意见时，先列出分歧，由作者决定，不自行取舍。',
+      '- “前后矛盾”要先核对上下文证据，不能只凭一句摘录就改设定。',
+      '- 采纳状态（已采纳 / 部分采纳 / 未采纳 / 待处理）由作者确认后记录，DSH 不能把“章节已更新”直接当作某条意见被采纳。',
+      '',
+      '### 标签语义表',
+      '',
+      '| 标签 | 读者实际遇到的情况 | DSH 处理原则 |',
+      '|---|---|---|',
+      '| 读着费劲 | 句子绕、断句不顺、指代不清 | 做句子级顺畅化，不随便改事实和设定 |',
+      '| 说法奇怪 | 出戏、AI 味、用词或视角不自然 | 改说法、改语感，不擅自增删剧情 |',
+      '| 前后矛盾 | 和设定、上文或时间线对不上 | 先核对上下文；不能确认就写“建议核查”，不直接改写 |',
+      '| 重复啰嗦 | 信息重复、灌水、节奏拖 | 合并删减，保留必要信息和强调 |',
+      '| 力度不够 | 冲突、情绪、画面、台词没打出来 | 加强节拍、动作和细节，不改变事件结果 |',
+      '',
+      '- 评语：句级评语挂在具体原句；章级评语针对整章，放在章尾，不硬对应到某一句。',
       '',
       '---',
       ''
@@ -1490,8 +2013,8 @@
     return '审稿包-' + prefix + '-' + groups.length + '章-' + stamp + '.md';
   }
   function downloadReviewPackage(groups) {
-    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0; });
-    if (!usable.length) { showToast('当前没有可导出的当前版本圈注。', true); return; }
+    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 || group.currentChapterCommentCount > 0; });
+    if (!usable.length) { showToast('当前没有可导出的当前版本意见。', true); return; }
     var text = buildReviewPackage(usable, state.includeNames);
     var blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
     var url = URL.createObjectURL(blob);
@@ -1505,8 +2028,8 @@
     showToast('审稿包已开始下载。');
   }
   function copyReviewPackage(groups) {
-    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0; });
-    if (!usable.length) { showToast('当前没有可复制的当前版本圈注。', true); return; }
+    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 || group.currentChapterCommentCount > 0; });
+    if (!usable.length) { showToast('当前没有可复制的当前版本意见。', true); return; }
     var text = buildReviewPackage(usable, state.includeNames);
     copyText(text).then(function (ok) {
       showToast(ok ? '审稿包已复制，可以直接粘贴给 DSH/工作台。' : '复制失败，请改用“下载 .md”。', !ok);
@@ -1570,15 +2093,512 @@
     keywordInput.value = state.filters.keyword;
     $('reviewIncludeNames').checked = state.includeNames;
   }
-  function setActiveTab(tab) {
-    state.activeTab = tab === 'readers' ? 'readers' : 'review';
-    var reviewActive = state.activeTab === 'review';
-    reviewPanel.classList.toggle('hidden', !reviewActive);
-    readerPanel.classList.toggle('hidden', reviewActive);
-    $('tabReview').classList.toggle('active', reviewActive);
-    $('tabReaders').classList.toggle('active', !reviewActive);
-    $('tabReview').setAttribute('aria-selected', reviewActive ? 'true' : 'false');
-    $('tabReaders').setAttribute('aria-selected', reviewActive ? 'false' : 'true');
+  function buildAllContributions() {
+    var versions = (state.versions && state.versions.files) || {};
+    var list = [];
+    state.files.forEach(function (file) {
+      var version = String(file.version || '');
+      var manifest = versions[file.chapterPath] || null;
+      var currentVersion = manifest && manifest.sha ? String(manifest.sha).toLowerCase() : '';
+      var chapterUpdated = !!(currentVersion && version && currentVersion !== version);
+      var isCurrent = !currentVersion || !version || currentVersion === version;
+      (file.annotations || []).forEach(function (note) {
+        if (!noteHasContent(note)) return;
+        var subIndex = Number(note.subIndex) || 0;
+        var sentenceIndex = Number(note.sentenceIndex) || 0;
+        var rec = findAdoption(file.readerId, file.book, file.chapterPath, version, subIndex, sentenceIndex, 'sentence');
+        list.push({
+          readerId: file.readerId, book: file.book, chapterPath: file.chapterPath,
+          chapterFile: file.chapterFile, chapterTitle: file.chapterTitle || '',
+          version: version, isCurrent: isCurrent, chapterUpdated: chapterUpdated,
+          scope: 'sentence', subIndex: subIndex, sentenceIndex: sentenceIndex,
+          text: note.text || '', labels: noteLabels(note), comment: noteComment(note),
+          updatedAt: note.updatedAt || note.markedAt || file.updatedAt || '',
+          status: rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending'
+        });
+      });
+      var cc = chapterCommentOfFile(file);
+      if (cc) {
+        var rec2 = findAdoption(file.readerId, file.book, file.chapterPath, version, 0, -1, 'chapter');
+        list.push({
+          readerId: file.readerId, book: file.book, chapterPath: file.chapterPath,
+          chapterFile: file.chapterFile, chapterTitle: file.chapterTitle || '',
+          version: version, isCurrent: isCurrent, chapterUpdated: chapterUpdated,
+          scope: 'chapter', subIndex: 0, sentenceIndex: -1,
+          text: cc.text, labels: [], comment: cc.text,
+          updatedAt: cc.updatedAt || file.updatedAt || '',
+          status: rec2 && ADOPTION_STATUS[rec2.status] ? rec2.status : 'pending'
+        });
+      }
+    });
+    return list;
+  }
+
+  function summarizeList(list) {
+    var s = {
+      total: list.length, sentence: 0, chapter: 0, comments: 0,
+      status: { adopted: 0, partial: 0, rejected: 0, pending: 0 },
+      coveredChapters: 0, updatedChapters: 0, currentCount: 0, historyCount: 0,
+      labels: {}, books: {}, readers: {}
+    };
+    var chapters = {};
+    var updated = {};
+    list.forEach(function (item) {
+      if (item.scope === 'chapter') { s.chapter++; s.comments++; }
+      else {
+        s.sentence++;
+        if (item.comment) s.comments++;
+        (item.labels || []).forEach(function (id) { s.labels[id] = (s.labels[id] || 0) + 1; });
+      }
+      var status = ADOPTION_STATUS[item.status] ? item.status : 'pending';
+      s.status[status]++;
+      if (item.isCurrent) s.currentCount++; else s.historyCount++;
+      var ck = item.book + '\u0001' + item.chapterPath;
+      chapters[ck] = true;
+      if (item.chapterUpdated) updated[ck] = true;
+      if (!s.books[item.book]) {
+        s.books[item.book] = { book: item.book, total: 0, status: { adopted: 0, partial: 0, rejected: 0, pending: 0 }, chapters: {}, updated: {}, latest: '', readers: {} };
+      }
+      var book = s.books[item.book];
+      book.total++;
+      book.status[status]++;
+      book.chapters[item.chapterPath] = true;
+      if (item.chapterUpdated) book.updated[item.chapterPath] = true;
+      book.readers[item.readerId] = true;
+      if (String(item.updatedAt || '') > book.latest) book.latest = String(item.updatedAt || '');
+      if (!s.readers[item.readerId]) {
+        s.readers[item.readerId] = { readerId: item.readerId, total: 0, status: { adopted: 0, partial: 0, rejected: 0, pending: 0 }, chapters: {}, updated: {}, books: {}, latest: '', sentence: 0, chapter: 0 };
+      }
+      var reader = s.readers[item.readerId];
+      reader.total++;
+      reader.status[status]++;
+      reader.chapters[item.chapterPath] = true;
+      if (item.chapterUpdated) reader.updated[item.chapterPath] = true;
+      reader.books[item.book] = true;
+      if (String(item.updatedAt || '') > reader.latest) reader.latest = String(item.updatedAt || '');
+      if (item.scope === 'chapter') reader.chapter++; else reader.sentence++;
+    });
+    s.coveredChapters = Object.keys(chapters).length;
+    s.updatedChapters = Object.keys(updated).length;
+    return s;
+  }
+
+  function statusChip(status) {
+    var key = ADOPTION_STATUS[status] ? status : 'pending';
+    var span = document.createElement('span');
+    span.className = 'status-chip status-' + key;
+    span.textContent = ADOPTION_STATUS[key];
+    return span;
+  }
+
+  function renderProfile() {
+    if (!profileReader) return;
+    var list = buildAllContributions();
+    var ids = activeReaderIds().filter(function (id) {
+      return state.files.some(function (file) { return file.readerId === id; }) || (state.registry.readers[id] && !state.registry.readers[id].disabled);
+    });
+    if (!ids.length) ids = activeReaderIds();
+    if (!state.profileReaderId || ids.indexOf(state.profileReaderId) === -1) {
+      state.profileReaderId = ids.length ? ids[0] : '';
+    }
+    profileReader.replaceChildren();
+    ids.forEach(function (id) {
+      var option = document.createElement('option');
+      option.value = id;
+      option.textContent = remarkOf(id) + (state.registry.readers[id] && state.registry.readers[id].role === 'author' ? '（作者）' : '');
+      profileReader.appendChild(option);
+    });
+    profileReader.value = state.profileReaderId;
+    profileContent.replaceChildren();
+    if (!state.profileReaderId) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '还没有可查看的读者。';
+      profileContent.appendChild(empty);
+      return;
+    }
+    var readerId = state.profileReaderId;
+    var record = state.registry.readers[readerId] || null;
+    var items = list.filter(function (item) { return item.readerId === readerId; });
+    var s = summarizeList(items);
+
+    var card = document.createElement('div');
+    card.className = 'card profile-block';
+    var name = document.createElement('h2');
+    name.textContent = remarkOf(readerId);
+    if (record && record.role === 'author') {
+      var authorBadge = document.createElement('span');
+      authorBadge.className = 'badge badge-personal';
+      authorBadge.textContent = '作者';
+      name.appendChild(authorBadge);
+    }
+    card.appendChild(name);
+    var idLine = document.createElement('p');
+    idLine.className = 'reader-id';
+    idLine.textContent = '匿名编号 ' + readerId + ' · 只读视图';
+    card.appendChild(idLine);
+
+    var grid = document.createElement('div');
+    grid.className = 'stat-grid';
+    function addStat(label, value) {
+      var cell = document.createElement('div');
+      cell.className = 'stat-card';
+      var strong = document.createElement('strong');
+      strong.textContent = String(value);
+      var span = document.createElement('span');
+      span.textContent = label;
+      cell.append(strong, span);
+      grid.appendChild(cell);
+    }
+    addStat('总意见（全部版本）', s.total);
+    addStat('句级意见', s.sentence);
+    addStat('章级评语', s.chapter);
+    addStat('覆盖章节', s.coveredChapters);
+    addStat('所在章节已更新', s.updatedChapters);
+    card.appendChild(grid);
+
+    var statusRow = document.createElement('div');
+    statusRow.className = 'pill-list';
+    ADOPTION_ORDER.forEach(function (key) {
+      var pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.textContent = ADOPTION_STATUS[key] + ' ' + s.status[key];
+      statusRow.appendChild(pill);
+    });
+    card.appendChild(statusRow);
+    profileContent.appendChild(card);
+
+    var labelCard = document.createElement('div');
+    labelCard.className = 'card profile-block';
+    var labelTitle = document.createElement('h3');
+    labelTitle.textContent = '标签偏好（全部版本）';
+    labelCard.appendChild(labelTitle);
+    var labelWrap = document.createElement('div');
+    labelWrap.className = 'pill-list';
+    LABELS.forEach(function (label) {
+      var pill = document.createElement('span');
+      pill.className = 'pill' + (s.labels[label.id] ? ' done' : '');
+      pill.textContent = label.name + ' ' + (s.labels[label.id] || 0);
+      labelWrap.appendChild(pill);
+    });
+    labelCard.appendChild(labelWrap);
+    profileContent.appendChild(labelCard);
+
+    var bookCard = document.createElement('div');
+    bookCard.className = 'card profile-block';
+    var bookTitle = document.createElement('h3');
+    bookTitle.textContent = '跨书贡献';
+    bookCard.appendChild(bookTitle);
+    var bookNames = Object.keys(s.books).sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
+    if (!bookNames.length) {
+      var none = document.createElement('p');
+      none.className = 'hint';
+      none.textContent = '这位读者还没有留下意见。';
+      bookCard.appendChild(none);
+    }
+    bookNames.forEach(function (bookName) {
+      var book = s.books[bookName];
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      var main = document.createElement('div');
+      var nm = document.createElement('div');
+      nm.className = 'name';
+      nm.textContent = '《' + bookName + '》';
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = '已采纳 ' + book.status.adopted + ' · 部分采纳 ' + book.status.partial + ' · 未采纳 ' + book.status.rejected +
+        ' · 待处理 ' + book.status.pending + ' · 覆盖 ' + Object.keys(book.chapters).length + ' 章 · 已更新 ' + Object.keys(book.updated).length + ' 章';
+      main.append(nm, meta);
+      var num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = book.total + ' 条';
+      row.append(main, num);
+      row.addEventListener('click', function () {
+        state.filters.book = bookName;
+        renderReview();
+        setActiveTab('review');
+      });
+      bookCard.appendChild(row);
+    });
+    profileContent.appendChild(bookCard);
+
+    var recentCard = document.createElement('div');
+    recentCard.className = 'card profile-block';
+    var recentTitle = document.createElement('h3');
+    recentTitle.textContent = '最近贡献';
+    recentCard.appendChild(recentTitle);
+    var sorted = items.slice().sort(function (a, b) { return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); });
+    if (!sorted.length) {
+      var noneRecent = document.createElement('p');
+      noneRecent.className = 'hint';
+      noneRecent.textContent = '暂无贡献。';
+      recentCard.appendChild(noneRecent);
+    }
+    sorted.slice(0, 20).forEach(function (item) {
+      var block = document.createElement('div');
+      block.className = 'sentence-comment';
+      var head = document.createElement('div');
+      head.style.fontSize = '11.5px';
+      head.style.color = 'var(--muted)';
+      head.style.marginBottom = '4px';
+      head.textContent = (item.scope === 'chapter' ? '章级评语' : '句级意见') + ' · 《' + item.book + '》' + (item.chapterTitle || item.chapterFile || '') + ' · ' + formatTime(item.updatedAt);
+      block.appendChild(head);
+      if (item.labels && item.labels.length) {
+        var labelLine = document.createElement('div');
+        labelLine.style.marginBottom = '4px';
+        item.labels.forEach(function (id) {
+          var tag = document.createElement('span');
+          tag.className = 'note-label label-' + id;
+          tag.style.marginRight = '5px';
+          tag.textContent = LABEL_MAP[id].name;
+          labelLine.appendChild(tag);
+        });
+        block.appendChild(labelLine);
+      }
+      var text = document.createElement('div');
+      text.className = 'text';
+      text.textContent = item.text;
+      block.appendChild(text);
+      var foot = document.createElement('div');
+      foot.style.marginTop = '5px';
+      foot.appendChild(statusChip(item.status));
+      var extra = document.createElement('span');
+      extra.style.marginLeft = '6px';
+      extra.style.fontSize = '11px';
+      extra.style.color = 'var(--muted)';
+      extra.textContent = item.chapterUpdated ? '所在章节已更新' : (item.isCurrent ? '当前版本' : '历史版本');
+      foot.appendChild(extra);
+      block.appendChild(foot);
+      recentCard.appendChild(block);
+    });
+    profileContent.appendChild(recentCard);
+  }
+
+  function renderStats() {
+    if (!statsContent) return;
+    var list = buildAllContributions();
+    var s = summarizeList(list);
+    statsContent.replaceChildren();
+    var grid = document.createElement('div');
+    grid.className = 'stat-grid';
+    function addStat(label, value, action) {
+      var cell = document.createElement('div');
+      cell.className = 'stat-card';
+      var strong = document.createElement('strong');
+      strong.textContent = String(value);
+      var span = document.createElement('span');
+      span.textContent = label;
+      cell.append(strong, span);
+      if (action) cell.addEventListener('click', action);
+      grid.appendChild(cell);
+    }
+    addStat('参与读者', Object.keys(s.readers).length, function () { setActiveTab('readers'); });
+    addStat('涉及书籍', Object.keys(s.books).length, function () { setActiveTab('review'); });
+    addStat('总意见', s.total, function () { setActiveTab('review'); });
+    addStat('当前版本', s.currentCount, function () { setActiveTab('review'); });
+    addStat('历史版本', s.historyCount, function () { setActiveTab('review'); });
+    addStat('评语条数', s.comments, function () { setActiveTab('review'); });
+    addStat('已采纳', s.status.adopted, function () { setActiveTab('review'); });
+    addStat('部分采纳', s.status.partial, function () { setActiveTab('review'); });
+    addStat('未采纳', s.status.rejected, function () { setActiveTab('review'); });
+    addStat('待处理', s.status.pending, function () { setActiveTab('review'); });
+    addStat('覆盖章节', s.coveredChapters, function () { setActiveTab('review'); });
+    addStat('所在章节已更新', s.updatedChapters, function () { setActiveTab('review'); });
+    statsContent.appendChild(grid);
+
+    var labelCard = document.createElement('div');
+    labelCard.className = 'card stat-section';
+    var labelTitle = document.createElement('h3');
+    labelTitle.textContent = '标签分布（全部版本）';
+    labelCard.appendChild(labelTitle);
+    var maxLabel = 1;
+    LABELS.forEach(function (label) { if ((s.labels[label.id] || 0) > maxLabel) maxLabel = s.labels[label.id]; });
+    LABELS.forEach(function (label) {
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = label.name;
+      var right = document.createElement('span');
+      right.className = 'num';
+      right.textContent = (s.labels[label.id] || 0) + ' 次';
+      row.append(name, right);
+      row.addEventListener('click', function () {
+        state.filters.label = label.id;
+        renderReview();
+        setActiveTab('review');
+      });
+      labelCard.appendChild(row);
+    });
+    statsContent.appendChild(labelCard);
+
+    var readerCard = document.createElement('div');
+    readerCard.className = 'card stat-section';
+    var readerTitle = document.createElement('h3');
+    readerTitle.textContent = '读者贡献卡（不公开排名，按备注名排序）';
+    readerCard.appendChild(readerTitle);
+    var readerIds = Object.keys(s.readers).sort(function (a, b) {
+      return remarkOf(a).localeCompare(remarkOf(b), 'zh-CN');
+    });
+    readerIds.forEach(function (readerId) {
+      var r = s.readers[readerId];
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      var main = document.createElement('div');
+      var nm = document.createElement('div');
+      nm.className = 'name';
+      nm.textContent = remarkOf(readerId);
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = '已采纳 ' + r.status.adopted + ' · 部分采纳 ' + r.status.partial + ' · 未采纳 ' + r.status.rejected +
+        ' · 待处理 ' + r.status.pending + ' · 覆盖 ' + Object.keys(r.chapters).length + ' 章 · 已更新 ' + Object.keys(r.updated).length + ' 章' +
+        (r.latest ? ' · 最近 ' + formatTime(r.latest) : '');
+      main.append(nm, meta);
+      var num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = r.total + ' 条';
+      row.append(main, num);
+      row.addEventListener('click', function () {
+        state.profileReaderId = readerId;
+        renderProfile();
+        setActiveTab('readers');
+      });
+      readerCard.appendChild(row);
+    });
+    if (!readerIds.length) {
+      var empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = '还没有贡献数据。';
+      readerCard.appendChild(empty);
+    }
+    statsContent.appendChild(readerCard);
+
+    var bookCard = document.createElement('div');
+    bookCard.className = 'card stat-section';
+    var bookTitle = document.createElement('h3');
+    bookTitle.textContent = '按书对比';
+    bookCard.appendChild(bookTitle);
+    Object.keys(s.books).sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); }).forEach(function (bookName) {
+      var b = s.books[bookName];
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      var main = document.createElement('div');
+      var nm = document.createElement('div');
+      nm.className = 'name';
+      nm.textContent = '《' + bookName + '》';
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = Object.keys(b.readers).length + ' 位读者 · 覆盖 ' + Object.keys(b.chapters).length + ' 章 · 已更新 ' + Object.keys(b.updated).length +
+        ' 章 · 已采纳 ' + b.status.adopted + ' · 待处理 ' + b.status.pending;
+      main.append(nm, meta);
+      var num = document.createElement('span');
+      num.className = 'num';
+      num.textContent = b.total + ' 条';
+      row.append(main, num);
+      row.addEventListener('click', function () {
+        state.filters.book = bookName;
+        renderReview();
+        setActiveTab('review');
+      });
+      bookCard.appendChild(row);
+    });
+    statsContent.appendChild(bookCard);
+
+    var trendCard = document.createElement('div');
+    trendCard.className = 'card stat-section';
+    var trendTitle = document.createElement('h3');
+    trendTitle.textContent = '近期动态（近 14 天）';
+    trendCard.appendChild(trendTitle);
+    var dayCounts = {};
+    list.forEach(function (item) {
+      var d = new Date(item.updatedAt);
+      if (isNaN(d.getTime())) return;
+      var key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      dayCounts[key] = (dayCounts[key] || 0) + 1;
+    });
+    var today = new Date();
+    var anyTrend = false;
+    for (var i = 13; i >= 0; i--) {
+      var day = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+      var key = day.getFullYear() + '-' + String(day.getMonth() + 1).padStart(2, '0') + '-' + String(day.getDate()).padStart(2, '0');
+      var count = dayCounts[key] || 0;
+      if (!count) continue;
+      anyTrend = true;
+      var line = document.createElement('div');
+      line.className = 'meta';
+      line.style.fontSize = '12px';
+      line.style.lineHeight = '1.9';
+      line.textContent = key + '：' + count + ' 条' + '　' + '█'.repeat(Math.min(20, count));
+      trendCard.appendChild(line);
+    }
+    if (!anyTrend) {
+      var noTrend = document.createElement('p');
+      noTrend.className = 'hint';
+      noTrend.textContent = '近 14 天没有新贡献。';
+      trendCard.appendChild(noTrend);
+    }
+    statsContent.appendChild(trendCard);
+
+    var recentCard = document.createElement('div');
+    recentCard.className = 'card stat-section';
+    var recentTitle = document.createElement('h3');
+    recentTitle.textContent = '最近动态';
+    recentCard.appendChild(recentTitle);
+    var recent = list.slice().sort(function (a, b) { return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); }).slice(0, 12);
+    if (!recent.length) {
+      var noRecent = document.createElement('p');
+      noRecent.className = 'hint';
+      noRecent.textContent = '暂无动态。';
+      recentCard.appendChild(noRecent);
+    }
+    recent.forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'stat-row';
+      var main = document.createElement('div');
+      var nm = document.createElement('div');
+      nm.className = 'name';
+      nm.textContent = remarkOf(item.readerId) + ' · 《' + item.book + '》' + (item.chapterTitle || item.chapterFile || '');
+      var meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.textContent = (item.scope === 'chapter' ? '章级评语' : '句级意见') + ' · ' + formatTime(item.updatedAt);
+      main.append(nm, meta);
+      row.appendChild(main);
+      row.appendChild(statusChip(item.status));
+      row.addEventListener('click', function () {
+        state.profileReaderId = item.readerId;
+        renderProfile();
+        setActiveTab('readers');
+      });
+      recentCard.appendChild(row);
+    });
+    statsContent.appendChild(recentCard);
+  }
+
+  function setActiveTab(tab, options) {
+    var allowed = { review: true, readers: true, manage: true, stats: true };
+    var next = allowed[tab] ? tab : 'review';
+    state.activeTab = next;
+    reviewPanel.classList.toggle('hidden', next !== 'review');
+    profilePanel.classList.toggle('hidden', next !== 'readers');
+    readerPanel.classList.toggle('hidden', next !== 'manage');
+    statsPanel.classList.toggle('hidden', next !== 'stats');
+    var tabs = { review: 'tabReview', readers: 'tabReaders', manage: 'tabManage', stats: 'tabStats' };
+    Object.keys(tabs).forEach(function (key) {
+      var btn = $(tabs[key]);
+      if (!btn) return;
+      btn.classList.toggle('active', key === next);
+      btn.setAttribute('aria-selected', key === next ? 'true' : 'false');
+    });
+    if (!(options && options.skipHash)) {
+      try { history.replaceState(null, '', location.pathname + location.search + '#' + next); } catch (_) {}
+    }
+    if (next === 'readers') renderProfile();
+    if (next === 'stats') renderStats();
+  }
+
+  function tabFromHash() {
+    var hash = String(location.hash || '').replace(/^#/, '');
+    return ['review', 'readers', 'manage', 'stats'].indexOf(hash) >= 0 ? hash : 'review';
   }
 
   function render() {
@@ -1586,7 +2606,9 @@
     var groupIds = {};
     state.groups.forEach(function (group) { groupIds[group.id] = true; });
     Object.keys(state.selectedChapters).forEach(function (id) { if (!groupIds[id]) delete state.selectedChapters[id]; });
-    state.groups.forEach(function (group) { if (group.currentNoteCount === 0) delete state.selectedChapters[group.id]; });
+    state.groups.forEach(function (group) {
+      if (group.currentNoteCount === 0 && group.currentChapterCommentCount === 0) delete state.selectedChapters[group.id];
+    });
     Object.keys(state.expandedChapters).forEach(function (id) { if (!groupIds[id]) delete state.expandedChapters[id]; });
 
     list.replaceChildren();
@@ -1596,24 +2618,36 @@
     var historyNotes = 0;
     var books = {};
     state.groups.forEach(function (group) {
-      if (group.currentNoteCount > 0) {
+      if (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0) {
         currentChapters++;
-        currentNotes += group.currentNoteCount;
+        currentNotes += group.currentNoteCount + group.currentChapterCommentCount;
         books[group.book] = true;
       }
-      historyNotes += group.historyNoteCount;
+      historyNotes += group.historyNoteCount + group.legacyChapterComments.length;
     });
 
     summary.innerHTML = '';
     var strongBooks = document.createElement('strong');
     strongBooks.textContent = String(Object.keys(books).length);
+    strongBooks.style.cursor = 'pointer';
+    strongBooks.title = '查看按书审阅';
+    strongBooks.addEventListener('click', function () { setActiveTab('review'); });
     var strongReaders = document.createElement('strong');
     strongReaders.textContent = String(active.length);
+    strongReaders.style.cursor = 'pointer';
+    strongReaders.title = '查看按读者';
+    strongReaders.addEventListener('click', function () { setActiveTab('readers'); });
     var strongChapters = document.createElement('strong');
     strongChapters.textContent = String(currentChapters);
+    strongChapters.style.cursor = 'pointer';
+    strongChapters.title = '查看按书审阅';
+    strongChapters.addEventListener('click', function () { setActiveTab('review'); });
     var strongNotes = document.createElement('strong');
     strongNotes.textContent = String(currentNotes);
-    summary.append(strongBooks, ' 本书，', strongReaders, ' 位读者，', strongChapters, ' 章当前有圈注，', strongNotes, ' 处当前圈注');
+    strongNotes.style.cursor = 'pointer';
+    strongNotes.title = '查看统计大屏';
+    strongNotes.addEventListener('click', function () { setActiveTab('stats'); });
+    summary.append(strongBooks, ' 本书，', strongReaders, ' 位读者，', strongChapters, ' 章当前有反馈，', strongNotes, ' 条当前意见');
     if (historyNotes > 0) {
       var strongHistory = document.createElement('strong');
       strongHistory.textContent = String(historyNotes);
@@ -1645,7 +2679,9 @@
 
     refreshReviewControls();
     renderReview();
-    setActiveTab(state.activeTab);
+    renderProfile();
+    renderStats();
+    setActiveTab(state.activeTab, { skipHash: true });
   }
 
   function openMigratePanel(card, readerId) {
@@ -1821,6 +2857,78 @@
       if (err && err.status === 403) message = '回执查看凭证没有写入权限；需要同时能读写 my-novel-feedback 和 my-novel-vault。';
       else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
       flash(message, true);
+    }
+  }
+
+  async function toggleRole(readerId) {
+    var record = state.registry.readers[readerId];
+    if (!record) return;
+    var previous = record.role || 'reader';
+    var previousUpdatedAt = record.updatedAt;
+    record.role = previous === 'author' ? 'reader' : 'author';
+    record.updatedAt = new Date().toISOString();
+    try {
+      await saveRegistry('reader: role ' + readerId + ' = ' + record.role);
+      render();
+      flash(record.role === 'author'
+        ? '已把「' + remarkOf(readerId) + '」设为作者：阅读器里会显示“共读”，可查看全部读者贡献。'
+        : '已取消「' + remarkOf(readerId) + '」的作者角色。');
+    } catch (err) {
+      record.role = previous;
+      record.updatedAt = previousUpdatedAt;
+      flash('角色没有保存，请刷新后重试。', true);
+    }
+  }
+
+  async function importAdoptions(records) {
+    if (!Array.isArray(records)) { showToast('文件内容不是采纳记录数组。', true); return; }
+    var merged = 0;
+    records.forEach(function (rec) {
+      if (!rec || !ADOPTION_STATUS[rec.status] || !rec.readerId || !rec.book || !rec.chapterPath) return;
+      var key = adoptionKeyOf(rec);
+      var found = null;
+      (state.adoptions.records || []).forEach(function (item) { if (item && adoptionKeyOf(item) === key) found = item; });
+      if (!found) { found = {}; state.adoptions.records.push(found); }
+      found.readerId = rec.readerId;
+      found.book = rec.book;
+      found.chapterPath = rec.chapterPath;
+      found.chapterFile = rec.chapterFile || found.chapterFile || '';
+      found.chapterTitle = rec.chapterTitle || found.chapterTitle || '';
+      found.chapterSha = rec.chapterSha || '';
+      found.subIndex = Number(rec.subIndex) || 0;
+      found.sentenceIndex = Number(rec.sentenceIndex) || 0;
+      found.scope = rec.scope || 'sentence';
+      found.text = rec.text || found.text || '';
+      found.status = rec.status;
+      found.updatedAt = new Date().toISOString();
+      merged++;
+    });
+    if (!merged) { showToast('没有可导入的记录。', true); return; }
+    try {
+      await saveAdoptions('adoption: import ' + merged + ' records');
+      flash('已导入 ' + merged + ' 条采纳记录。');
+      await loadAll();
+    } catch (err) {
+      flash('采纳记录导入失败，请刷新后重试。', true);
+    }
+  }
+
+  async function disableReader(readerId) {
+    var record = state.registry.readers[readerId];
+    if (!record || record.disabled) return;
+    if (!window.confirm('确认停用「' + remarkOf(readerId) + '」？停用后这位读者无法再登录，已有意见会保留。')) return;
+    var previous = record.disabled;
+    var previousUpdatedAt = record.updatedAt;
+    record.disabled = true;
+    record.updatedAt = new Date().toISOString();
+    try {
+      await saveRegistry('reader: disable ' + readerId);
+      render();
+      flash('已停用「' + remarkOf(readerId) + '」。');
+    } catch (err) {
+      record.disabled = previous;
+      record.updatedAt = previousUpdatedAt;
+      flash('停用没有保存，请刷新后重试。', true);
     }
   }
 
@@ -2057,6 +3165,15 @@
   $('genFeedbackBtn').addEventListener('click', function () { openTokenGeneration('feedback'); });
   $('tabReview').addEventListener('click', function () { setActiveTab('review'); });
   $('tabReaders').addEventListener('click', function () { setActiveTab('readers'); });
+  $('tabManage').addEventListener('click', function () { setActiveTab('manage'); });
+  $('tabStats').addEventListener('click', function () { setActiveTab('stats'); });
+  if (profileReader) {
+    profileReader.addEventListener('change', function () {
+      state.profileReaderId = this.value;
+      renderProfile();
+    });
+  }
+  window.addEventListener('hashchange', function () { setActiveTab(tabFromHash()); });
   $('reviewBook').addEventListener('change', function () {
     state.filters.book = this.value;
     renderReview();
@@ -2089,6 +3206,24 @@
   });
   $('reviewDownloadSelectedBtn').addEventListener('click', function () {
     downloadReviewPackage(getSelectedGroups());
+  });
+  $('reviewImportAdoptionsBtn').addEventListener('click', function () {
+    $('adoptionFileInput').click();
+  });
+  $('adoptionFileInput').addEventListener('change', function () {
+    var input = this;
+    var file = input.files && input.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var parsed = null;
+      try { parsed = JSON.parse(String(reader.result || '')); } catch (_) { parsed = null; }
+      input.value = '';
+      if (!parsed) { showToast('JSON 解析失败。', true); return; }
+      var records = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.records) ? parsed.records : null);
+      importAdoptions(records);
+    };
+    reader.readAsText(file, 'utf-8');
   });
   tokenInput.addEventListener('keydown', function (event) { if (event.key === 'Enter') loginBtn.click(); });
 
