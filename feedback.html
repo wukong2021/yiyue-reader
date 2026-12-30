@@ -280,7 +280,7 @@
           <button id="reviewImportAdoptionsBtn" type="button" class="ghost">导入采纳记录</button>
           <input id="adoptionFileInput" type="file" accept=".json,application/json" hidden>
         </div>
-        <p class="hint">审稿包始终包含所选章节当前版本的全部圈注，不受上方筛选影响；历史版本只可在后台查看，不进入审稿包。</p>
+        <p class="hint">审稿包只包含所选章节当前版本中仍为“待处理”的意见；已采纳 / 部分采纳 / 未采纳不会进入审稿包；历史版本只可在后台查看，不进入审稿包。</p>
       </div>
       <div id="reviewList"></div>
     </section>
@@ -337,7 +337,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231e">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231f">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -580,6 +580,48 @@
   function isSettled(book, chapterPath, version, subIndex, sentenceIndex) {
     var item = state.authorStates.items[authorStateKey(book, chapterPath, version, subIndex, sentenceIndex)];
     return Boolean(item && item.settled);
+  }
+  function pendingSentenceReaderIds(group, sentence, version) {
+    var readerIds = {};
+    (sentence.labelList || []).forEach(function (label) {
+      Object.keys(label.readers || {}).forEach(function (id) { readerIds[id] = true; });
+    });
+    (sentence.commentList || []).forEach(function (comment) { readerIds[comment.readerId] = true; });
+    return Object.keys(readerIds).filter(function (id) {
+      return adoptionStatusOf(id, group.book, group.chapterPath, version || '', sentence.subIndex, sentence.sentenceIndex, 'sentence') === 'pending';
+    });
+  }
+  function pendingChapterComments(group, version) {
+    return (group.currentChapterComments || []).filter(function (comment) {
+      return adoptionStatusOf(comment.readerId, group.book, group.chapterPath, version || '', 0, -1, 'chapter') === 'pending';
+    });
+  }
+  function groupPendingCount(group) {
+    var version = group.currentVersion || '';
+    var count = 0;
+    (group.currentSentences || []).forEach(function (sentence) {
+      count += pendingSentenceReaderIds(group, sentence, version).length;
+    });
+    count += pendingChapterComments(group, version).length;
+    return count;
+  }
+  function pendingLabelStats(group) {
+    var stats = {};
+    LABELS.forEach(function (label) { stats[label.id] = { id: label.id, name: label.name, count: 0 }; });
+    var version = group.currentVersion || '';
+    (group.currentSentences || []).forEach(function (sentence) {
+      var pending = pendingSentenceReaderIds(group, sentence, version);
+      if (!pending.length) return;
+      var pendingSet = {};
+      pending.forEach(function (id) { pendingSet[id] = true; });
+      (sentence.labelList || []).forEach(function (label) {
+        var n = Object.keys(label.readers || {}).filter(function (id) { return pendingSet[id]; }).length;
+        if (n > 0) stats[label.id].count += n;
+      });
+    });
+    return Object.keys(stats).map(function (id) { return stats[id]; }).sort(function (a, b) {
+      return labelSortOrder(a.id) - labelSortOrder(b.id);
+    });
   }
   function flash(message, isError) {
     banner.textContent = message || '';
@@ -1361,6 +1403,7 @@
       group.currentChapterComments = collectChapterComments(group.currentFiles);
       group.currentChapterCommentCount = countChapterComments(group.currentFiles);
       group.currentReaderIds = collectReaderIds(group.currentFiles);
+      group.currentPendingCount = groupPendingCount(group);
       group.latestAt = latestActivityOf(group.files);
       group.historyVersions = [];
       var byVersion = {};
@@ -1679,7 +1722,7 @@
     checkbox.type = 'checkbox';
     checkbox.className = 'chapter-check';
     checkbox.checked = Boolean(state.selectedChapters[group.id]);
-    checkbox.disabled = group.currentNoteCount === 0 && group.currentChapterCommentCount === 0;
+    checkbox.disabled = group.currentPendingCount === 0;
     checkbox.setAttribute('aria-label', '选择这一章生成审稿包');
     checkbox.addEventListener('change', function () {
       if (checkbox.checked) state.selectedChapters[group.id] = true;
@@ -1697,10 +1740,15 @@
     title.textContent = group.title;
     var meta = document.createElement('div');
     meta.className = 'review-meta';
+    var totalItems = group.currentNoteCount + group.currentChapterCommentCount;
+    var pendingItems = group.currentPendingCount || 0;
+    var processedItems = Math.max(0, totalItems - pendingItems);
     var metaParts = [
       '当前版本 ' + versionShort(group.currentVersion),
       group.currentNoteCount + ' 条句级意见',
       group.currentChapterCommentCount + ' 条章级评语',
+      '待处理 ' + pendingItems + ' 条',
+      '已处理 ' + processedItems + ' 条',
       group.currentReaderIds.length + ' 位读者'
     ];
     if (group.currentUpdatedAt) metaParts.push('更新于 ' + formatTime(group.currentUpdatedAt));
@@ -1721,13 +1769,13 @@
     copyBtn.type = 'button';
     copyBtn.className = 'ghost';
     copyBtn.textContent = '复制审稿包';
-    copyBtn.disabled = group.currentNoteCount === 0 && group.currentChapterCommentCount === 0;
+    copyBtn.disabled = group.currentPendingCount === 0;
     copyBtn.addEventListener('click', function () { copyReviewPackage([group]); });
     var downloadBtn = document.createElement('button');
     downloadBtn.type = 'button';
     downloadBtn.className = 'ghost';
     downloadBtn.textContent = '下载 .md';
-    downloadBtn.disabled = group.currentNoteCount === 0 && group.currentChapterCommentCount === 0;
+    downloadBtn.disabled = group.currentPendingCount === 0;
     downloadBtn.addEventListener('click', function () { downloadReviewPackage([group]); });
     var expanded = Boolean(state.expandedChapters[group.id]);
     var toggleBtn = document.createElement('button');
@@ -1807,7 +1855,7 @@
   }
   function getSelectedGroups() {
     return state.groups.filter(function (group) {
-      return Boolean(state.selectedChapters[group.id]) && (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0);
+      return Boolean(state.selectedChapters[group.id]) && group.currentPendingCount > 0;
     });
   }
   function renderReview() {
@@ -1876,8 +1924,22 @@
   }
   function packageChapterBlock(group, includeNames, index) {
     var lines = [];
-    var stats = labelStatsForFiles(group.currentFiles);
-    var readerIds = group.currentReaderIds || [];
+    var version = group.currentVersion || '';
+    var pendingSentences = [];
+    var pendingReaderSet = {};
+    (group.currentSentences || []).forEach(function (sentence) {
+      var pending = pendingSentenceReaderIds(group, sentence, version);
+      if (!pending.length) return;
+      pendingSentences.push({ sentence: sentence, pending: pending });
+      pending.forEach(function (id) { pendingReaderSet[id] = true; });
+    });
+    var pendingComments = pendingChapterComments(group, version);
+    pendingComments.forEach(function (comment) { pendingReaderSet[comment.readerId] = true; });
+    var readerIds = Object.keys(pendingReaderSet);
+    var pendingSentenceCount = pendingSentences.reduce(function (n, item) { return n + item.pending.length; }, 0);
+    var totalItems = (group.currentNoteCount || 0) + (group.currentChapterCommentCount || 0);
+    var processedItems = Math.max(0, totalItems - (pendingSentenceCount + pendingComments.length));
+    var stats = pendingLabelStats(group);
     var statLine = stats.map(function (item) { return item.name + ' ' + item.count; }).join(' · ') || '暂无标签';
     var readerText = includeNames ? readerNamesFromIds(readerIds).join('、') : String(readerIds.length) + ' 位';
     if (includeNames && readerIds.length) readerText += '（' + readerIds.length + ' 位）';
@@ -1887,28 +1949,34 @@
     if (group.chapterPath) lines.push('- 章节路径：' + group.chapterPath);
     lines.push('- 章节版本：' + (group.currentVersion || '未登记') + (group.versionInferred ? '（版本清单未登记，按最新圈注版本推定）' : ''));
     if (group.currentUpdatedAt) lines.push('- 版本更新时间：' + formatTime(group.currentUpdatedAt));
-    lines.push('- 句级意见：' + group.currentNoteCount + ' 条');
-    lines.push('- 章级评语：' + group.currentChapterCommentCount + ' 条');
+    lines.push('- 句级意见（待处理）：' + pendingSentenceCount + ' 条');
+    lines.push('- 章级评语（待处理）：' + pendingComments.length + ' 条');
+    lines.push('- 已处理（不进本包）：' + processedItems + ' 条');
     lines.push('- 参与读者：' + (readerIds.length ? readerText : '0 位'));
-    lines.push('- 标签统计：' + statLine);
+    lines.push('- 标签统计（仅待处理）：' + statLine);
     lines.push('');
     lines.push('### 逐句意见（按正文顺序）');
     lines.push('');
-    (group.currentSentences || []).forEach(function (sentence, sentenceNo) {
+    pendingSentences.forEach(function (entry, sentenceNo) {
+      var sentence = entry.sentence;
+      var pendingSet = {};
+      entry.pending.forEach(function (id) { pendingSet[id] = true; });
       lines.push('#### ' + (sentenceNo + 1) + '. 原句');
       lines.push('');
       lines.push(markdownQuote(sentence.text || ''));
       lines.push('');
       (sentence.labelList || []).forEach(function (label) {
-        var labelReaderIds = Object.keys(label.readers || {});
+        var labelReaderIds = Object.keys(label.readers || {}).filter(function (id) { return pendingSet[id]; });
+        if (!labelReaderIds.length) return;
         var who = includeNames ? readerNamesFromIds(labelReaderIds).join('、') : '';
         lines.push('- ' + label.name + '：' + (includeNames && who ? who + '（' + labelReaderIds.length + ' 人）' : labelReaderIds.length + ' 人'));
       });
       (sentence.commentList || []).forEach(function (comment) {
+        if (!pendingSet[comment.readerId]) return;
         var who = includeNames ? (comment.remark || remarkOf(comment.readerId)) : '读者';
         lines.push('- 句级评语（' + who + '）：' + comment.text);
       });
-      if (isSettled(group.book, group.chapterPath, group.currentVersion || '', sentence.subIndex, sentence.sentenceIndex)) {
+      if (isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)) {
         lines.push('- 改法已定：作者已定（DSH 先问清作者的具体改法，不要自行替作者决定）');
       }
       var times = [];
@@ -1917,37 +1985,33 @@
       if (times.length) lines.push('- 时间：' + times.join('，'));
       lines.push('');
     });
-    if (group.currentChapterComments && group.currentChapterComments.length) {
+    if (pendingComments.length) {
       lines.push('### 章级评语（章尾，针对整章）');
       lines.push('');
-      group.currentChapterComments.forEach(function (comment) {
+      pendingComments.forEach(function (comment) {
         var who = includeNames ? (comment.remark || remarkOf(comment.readerId)) : '读者';
         lines.push('- ' + who + '：' + comment.text);
       });
       lines.push('');
     }
     var records = [];
-    (group.currentSentences || []).forEach(function (sentence) {
-      var readerIds = {};
-      (sentence.labelList || []).forEach(function (label) {
-        Object.keys(label.readers || {}).forEach(function (id) { readerIds[id] = true; });
-      });
-      (sentence.commentList || []).forEach(function (comment) { readerIds[comment.readerId] = true; });
-      Object.keys(readerIds).forEach(function (readerId) {
-        var rec = findAdoption(readerId, group.book, group.chapterPath, group.currentVersion || '', sentence.subIndex, sentence.sentenceIndex, 'sentence');
+    pendingSentences.forEach(function (entry) {
+      var sentence = entry.sentence;
+      entry.pending.forEach(function (readerId) {
+        var rec = findAdoption(readerId, group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex, 'sentence');
         records.push({
           readerId: readerId, book: group.book, chapterPath: group.chapterPath,
-          chapterSha: group.currentVersion || '', subIndex: sentence.subIndex,
+          chapterSha: version, subIndex: sentence.subIndex,
           sentenceIndex: sentence.sentenceIndex, scope: 'sentence', text: sentence.text,
           status: rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending'
         });
       });
     });
-    (group.currentChapterComments || []).forEach(function (comment) {
-      var rec = findAdoption(comment.readerId, group.book, group.chapterPath, group.currentVersion || '', 0, -1, 'chapter');
+    pendingComments.forEach(function (comment) {
+      var rec = findAdoption(comment.readerId, group.book, group.chapterPath, version, 0, -1, 'chapter');
       records.push({
         readerId: comment.readerId, book: group.book, chapterPath: group.chapterPath,
-        chapterSha: group.currentVersion || '', subIndex: 0, sentenceIndex: -1, scope: 'chapter',
+        chapterSha: version, subIndex: 0, sentenceIndex: -1, scope: 'chapter',
         text: comment.text, status: rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending'
       });
     });
@@ -1962,7 +2026,7 @@
     return lines.join('\n');
   }
   function buildReviewPackage(groups, includeNames) {
-    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 || group.currentChapterCommentCount > 0; });
+    var usable = (groups || []).filter(function (group) { return group.currentPendingCount > 0; });
     if (!usable.length) return '';
     var lines = [
       '# 审稿包',
@@ -1970,11 +2034,12 @@
       '- 生成时间：' + formatGeneratedAt(),
       '- 章节数：' + usable.length,
       '- 用途：读者圈注人工审稿（不是毛颖自动审稿报告）',
+      '- 范围：只包含当前版本中仍为“待处理”的意见；已采纳 / 部分采纳 / 未采纳不会进入本包。',
       '',
       '## 给人工审稿（DSH）的说明',
       '',
       '- 读者问题标签只表示问题类别，不是改法；DSH 先结合原句、评语和上下文理解，再向作者提出建议。',
-      '- “改法已定”是作者专属状态，只有作者能在圈注后台设置；它不是问题标签，不计入读者贡献。',
+      '- “改法已定”是作者专属状态，只有作者能在阅读器或圈注后台设置；它不是问题标签，不计入读者贡献。',
       '- DSH 不直接改稿。任何实际改稿前都要先征询作者；遇到“改法已定”，先问清作者已经确定的具体改法，不得自行替作者决定。',
       '- 同一句有不同标签或不同读者意见时，先列出分歧，由作者决定，不自行取舍。',
       '- “前后矛盾”要先核对上下文证据，不能只凭一句摘录就改设定。',
@@ -2015,7 +2080,7 @@
     return '审稿包-' + prefix + '-' + groups.length + '章-' + stamp + '.md';
   }
   function downloadReviewPackage(groups) {
-    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 || group.currentChapterCommentCount > 0; });
+    var usable = (groups || []).filter(function (group) { return group.currentPendingCount > 0; });
     if (!usable.length) { showToast('当前没有可导出的当前版本意见。', true); return; }
     var text = buildReviewPackage(usable, state.includeNames);
     var blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
@@ -2030,7 +2095,7 @@
     showToast('审稿包已开始下载。');
   }
   function copyReviewPackage(groups) {
-    var usable = (groups || []).filter(function (group) { return group.currentNoteCount > 0 || group.currentChapterCommentCount > 0; });
+    var usable = (groups || []).filter(function (group) { return group.currentPendingCount > 0; });
     if (!usable.length) { showToast('当前没有可复制的当前版本意见。', true); return; }
     var text = buildReviewPackage(usable, state.includeNames);
     copyText(text).then(function (ok) {
@@ -2604,7 +2669,7 @@
     state.groups.forEach(function (group) { groupIds[group.id] = true; });
     Object.keys(state.selectedChapters).forEach(function (id) { if (!groupIds[id]) delete state.selectedChapters[id]; });
     state.groups.forEach(function (group) {
-      if (group.currentNoteCount === 0 && group.currentChapterCommentCount === 0) delete state.selectedChapters[group.id];
+      if (group.currentPendingCount === 0) delete state.selectedChapters[group.id];
     });
     Object.keys(state.expandedChapters).forEach(function (id) { if (!groupIds[id]) delete state.expandedChapters[id]; });
 
