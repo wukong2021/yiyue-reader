@@ -1250,10 +1250,15 @@
     writeJson(LS_ANNOTATIONS, getAnnotationStore());
   }
 
+  function annotationChapterSha() {
+    const unit = state.units[state.unitIndex];
+    return (unit && unit.file && unit.file.sha) ? unit.file.sha : '';
+  }
+
   function annotationFileKey() {
     const unit = state.units[state.unitIndex];
     if (!state.book || !unit || !state.auth || !state.auth.readerId) return '';
-    return [state.auth.readerId, state.book.title, unit.file.path].join('|');
+    return [state.auth.readerId, state.book.title, unit.file.path, unit.file.sha || 'nogit'].join('|');
   }
 
   function getAnnotationEntry(create = false) {
@@ -1268,6 +1273,7 @@
         book: state.book.title,
         chapterFile: unit.file.name,
         chapterPath: unit.file.path,
+        chapterSha: unit.file.sha || '',
         annotations: [],
         updatedAt: new Date().toISOString(),
         dirty: true
@@ -1334,6 +1340,8 @@
     if (!label) return;
     const entry = getAnnotationEntry(true);
     if (!entry) return;
+    const currentSha = annotationChapterSha();
+    if (!entry.chapterSha) entry.chapterSha = currentSha;
     if (!Array.isArray(entry.annotations)) entry.annotations = [];
     const existing = findAnnotation(entry, sentenceIndex);
     const chapter = state.unitChapters[state.subIndex];
@@ -1344,6 +1352,7 @@
       existing.labelId = labelId;
       existing.label = label.name;
       existing.chapterTitle = chapter ? chapter.title : existing.chapterTitle;
+      existing.chapterSha = currentSha;
       existing.updatedAt = now;
     } else {
       entry.annotations.push({
@@ -1353,6 +1362,7 @@
         labelId,
         label: label.name,
         chapterTitle: chapter ? chapter.title : '',
+        chapterSha: currentSha,
         markedAt: now,
         updatedAt: now
       });
@@ -1478,7 +1488,31 @@
     const suffix = (hash >>> 0).toString(36);
     const readerId = entry.readerId || (state.auth && state.auth.readerId) || '';
     if (!readerId) return '';
-    return `annotations/${safePathSegment(readerId)}/${safePathSegment(entry.book)}/${safePathSegment(base)}-${suffix}.json`;
+    const chapterKey = `${safePathSegment(base)}-${suffix}`;
+    const chapterSha = String(entry.chapterSha || '').trim();
+    if (chapterSha) {
+      return `annotations/${safePathSegment(readerId)}/${safePathSegment(entry.book)}/${chapterKey}/${safePathSegment(chapterSha)}.json`;
+    }
+    return `annotations/${safePathSegment(readerId)}/${safePathSegment(entry.book)}/${chapterKey}.json`;
+  }
+
+  function pruneStaleAnnotationEntries(book, unit) {
+    if (!book || !unit || !unit.file || !state.auth || !state.auth.readerId) return;
+    const store = getAnnotationStore();
+    const readerId = state.auth.readerId;
+    const currentSha = unit.file.sha || '';
+    const prefix = [readerId, book.title, unit.file.path].join('|') + '|';
+    let changed = false;
+    Object.keys(store.files).forEach((key) => {
+      if (!key.startsWith(prefix)) return; // 旧格式 key 留给旧同步逻辑处理
+      const version = key.slice(prefix.length);
+      if (version === currentSha || version === 'nogit') return;
+      const stale = store.files[key];
+      if (stale && stale.dirty) return; // 未同步的旧圈注保留，等 flushAnnotations 上传到旧版本
+      delete store.files[key];
+      changed = true;
+    });
+    if (changed) saveAnnotationStore();
   }
 
   function toBase64Utf8(text) {
@@ -1546,12 +1580,13 @@
             .map((item) => String(item.chapterTitle || '').trim())
             .filter(Boolean)));
           const payload = {
-            version: 2,
+            version: 3,
             readerId: entry.readerId,
             book: entry.book,
             chapterFile: entry.chapterFile,
             chapterTitle: chapterTitles.length === 1 ? chapterTitles[0] : '',
             chapterPath: entry.chapterPath,
+            chapterSha: entry.chapterSha || '',
             annotations: annotations.map((item) => ({
               subIndex: item.subIndex,
               sentenceIndex: item.sentenceIndex,
@@ -1559,6 +1594,7 @@
               labelId: item.labelId || '',
               label: item.label || '',
               chapterTitle: item.chapterTitle || '',
+              chapterSha: item.chapterSha || entry.chapterSha || '',
               markedAt: item.markedAt
             })),
             updatedAt: entry.updatedAt
@@ -1606,7 +1642,8 @@
   async function loadAnnotationsForUnit(book, unit) {
     if (!getFeedbackToken() || !state.auth || !state.auth.readerId) return;
     if (!book || !unit || !unit.file) return;
-    const key = [state.auth.readerId, book.title, unit.file.path].join('|');
+    const chapterSha = unit.file.sha || '';
+    const key = [state.auth.readerId, book.title, unit.file.path, chapterSha || 'nogit'].join('|');
     if (annotationHydrating.has(key)) return;
     annotationHydrating.add(key);
     try {
@@ -1614,7 +1651,8 @@
         readerId: state.auth.readerId,
         book: book.title,
         chapterFile: unit.file.name,
-        chapterPath: unit.file.path
+        chapterPath: unit.file.path,
+        chapterSha
       };
       const path = feedbackPathForEntry(probe);
       if (!path) return;
@@ -1630,6 +1668,7 @@
       const current = store.files[key];
       if (current && current.dirty) {
         current.annotations = mergeAnnotationLists(payload.annotations, current.annotations);
+        current.chapterSha = chapterSha || current.chapterSha || '';
         current.dirty = true;
         current.updatedAt = new Date().toISOString();
       } else {
@@ -1638,6 +1677,7 @@
           book: book.title,
           chapterFile: unit.file.name,
           chapterPath: unit.file.path,
+          chapterSha: chapterSha || payload.chapterSha || '',
           annotations: payload.annotations,
           updatedAt: payload.updatedAt || new Date().toISOString(),
           dirty: false,
@@ -2336,6 +2376,7 @@
     closeAnnotationSheet();
     ttsCancelSpeech();
     state.subIndex = Math.max(0, Math.min(state.unitChapters.length - 1, state.subIndex));
+    pruneStaleAnnotationEntries(state.book, state.units[state.unitIndex]);
     const chapter = state.unitChapters[state.subIndex];
     els.chapterTitle.textContent = chapter.title;
     const fragment = document.createDocumentFragment();
