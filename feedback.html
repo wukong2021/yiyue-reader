@@ -277,7 +277,7 @@
         <div class="topbar-kpi" title="当前待处理意见数（含待处理改法已定）"><span>待处理</span><strong id="kpiPending">0</strong></div>
       </div>
       <div class="topbar-actions">
-        <a class="back" href="./?v=20261231z">返回阅读</a>
+        <a class="back" href="./?v=20261231aa">返回阅读</a>
         <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
       </div>
     </div>
@@ -316,7 +316,7 @@
           <button id="reviewRefreshBtn" type="button" class="ghost" title="重新读取云端章节版本、圈注和反馈，保留当前筛选">刷新章节</button>
           <label class="inline-check"><input id="reviewIncludeNames" type="checkbox" checked> 审稿包包含读者备注名</label>
           <span id="reviewSelectedCount" class="selected-count">已选 0 章</span>
-          <button id="reviewCopySelectedBtn" type="button" disabled>复制所选审稿包</button>
+          <button id="reviewCopySelectedBtn" type="button" disabled>复制审核意见</button>
           <button id="reviewDownloadSelectedBtn" type="button" class="ghost" disabled>下载所选 .md</button>
           <button id="reviewClearSelectedBtn" type="button" class="ghost">清空选择</button>
           <button id="reviewImportAdoptionsBtn" type="button" class="ghost">导入采纳记录</button>
@@ -2294,7 +2294,7 @@
     if (!usable.length) { showToast('当前没有可复制的当前版本意见。', true); return; }
     var text = buildReviewPackage(usable, state.includeNames);
     copyText(text).then(function (ok) {
-      showToast(ok ? '审稿包已复制，可以直接粘贴给 DSH/工作台。' : '复制失败，请改用“下载 .md”。', !ok);
+      showToast(ok ? '审核意见已复制，可以直接粘贴给 DSH/工作台。' : '复制失败，请改用“下载 .md”。', !ok);
     });
   }
   function refreshReviewControls() {
