@@ -2,7 +2,7 @@
 
 基于 [lx102911/yiyue-reader](https://github.com/lx102911/yiyue-reader) fork 改造的纯前端小说阅读器。直接从 GitHub 私有仓库读取 TXT / EPUB / Markdown，文件不经过任何自建服务器。
 
-在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261230c>
+在线使用：<https://wukong2021.github.io/yiyue-reader/?v=20261230d>
 
 > 微信内置浏览器会缓存旧页面；如果看到旧版，请使用上面的带版本链接重新打开。
 
@@ -29,6 +29,7 @@
 - 圈注本地缓存与云端文件都按匿名读者 ID 分开；每章固定一个文件，重复上传只覆盖
 - 圈注反馈使用原文件信息定位（`chapterFile`、`chapterPath` 保留原文件名和路径），另存带卷号的显示标题供回执页阅读
 - 独立的私有圈注回执页 `feedback.html`，需回执查看凭证；可按读者查看、改备注、登记新读者、迁移旧读者的圈注
+- 回执页登记新读者时可按备注名生成带名字的 GitHub 凭证链接；登记成功后两枚读者凭证明文保存在独立私有凭证库 `my-novel-vault`，读者卡片可显示/复制
 - 浏览器系统语音听书：逐句朗读、当前句高亮、可选系统中文声音、语速调节、单按钮听书 / 停止、停止记住位置、再点继续、自动下一章
 - 打开章节后才显示底部悬浮的“目录 / 听书”按钮；向下滚动时两者一起隐藏，向上滚动、点击正文或播放听书时一起重新显示
 - 响应式布局，手机与鸿蒙浏览器可直接阅读
@@ -73,6 +74,17 @@ my-novel-feedback/
 
 `readers.json` 保存匿名读者 ID、阅读凭证哈希、反馈凭证哈希、备注名、是否开启专属书房和停用状态，不保存原始凭证。反馈文件内的 `chapterFile`、`chapterPath` 始终是原文件信息，`chapterTitle` 是带卷号的显示标题；回执页同时显示两者。
 
+## 读者凭证库
+
+```text
+my-novel-vault/
+  readers-tokens.json
+```
+
+- 私有仓库，只给发布者自己的回执查看凭证访问；读者凭证没有这个仓库的权限。
+- 按匿名读者 ID 明文保存备注名、阅读凭证、反馈凭证、登记/更新时间。
+- `readers.json` 仍只保存哈希用于登录配对校验；回执页的凭证查看/复制读取这个独立凭证库。
+
 ## Token 权限
 
 阅读凭证：在 GitHub 创建 Fine-grained personal access token：
@@ -91,9 +103,12 @@ my-novel-feedback/
 
 回执查看凭证：只给发布者自己的 Fine-grained personal access token：
 
-- Repository access：Only select repositories → `my-novel-feedback`
-- Repository permissions：`Contents: Read and write`（回执页的登记、改备注、迁移需要写权限）
+- Repository access：Only select repositories → 同时勾选 `my-novel-feedback` 和 `my-novel-vault`
+- Repository permissions：两个仓库都设为 `Contents: Read and write`
 - 只用于打开 `feedback.html`，不要发给读者
+- 回执查看凭证只保存在浏览器 localStorage 的独立键里，不写进 `readers.json` 或凭证库
+
+登记新读者时，表单里的“生成阅读凭证 / 生成反馈凭证”按钮会打开 GitHub 预填页面，Token 名称自动带上备注名和随机短码，例如 `my-novel-reader-作者本人-a7c3`。生成后仍需在 GitHub 页面选择对应仓库并点击 Generate token。
 
 ## 发布小说
 
