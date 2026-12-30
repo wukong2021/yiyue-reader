@@ -2265,6 +2265,35 @@
     return summary;
   }
 
+  function buildAuthorSettledSummaryItems(data, focus) {
+    if (!isAuthor() || !authorStateCache.data) return [];
+    const versions = (data.versions && data.versions.files) || {};
+    const result = [];
+    Object.keys(authorStateCache.data.items || {}).forEach((key) => {
+      const item = authorStateCache.data.items[key];
+      if (!item || !item.settled) return;
+      if (focus) {
+        if (item.book !== focus.book.title || item.chapterPath !== focus.unit.file.path) return;
+        if (String(item.chapterSha || '').toLowerCase() !== String(focus.unit.file.sha || '').toLowerCase()) return;
+      }
+      const version = String(item.chapterSha || '').toLowerCase();
+      const manifest = versions[item.chapterPath] || null;
+      const currentVersion = manifest && manifest.sha ? String(manifest.sha).toLowerCase() : '';
+      result.push({
+        scope: 'sentence', book: item.book, chapterPath: item.chapterPath,
+        chapterTitle: item.chapterTitle || '', version,
+        subIndex: Number(item.subIndex) || 0, sentenceIndex: Number(item.sentenceIndex) || 0,
+        text: item.text || '', labels: [], comment: '',
+        isCurrent: !currentVersion || !version || currentVersion === version,
+        chapterUpdated: !!(currentVersion && version && currentVersion !== version),
+        updatedAt: item.statusUpdatedAt || item.updatedAt || '',
+        status: item.status && ADOPTION_STATUS[item.status] ? item.status : 'pending',
+        authorState: true
+      });
+    });
+    return result;
+  }
+
   function readerDisplayName(data, readerId) {
     const record = data.readers && data.readers.readers ? data.readers.readers[readerId] : null;
     return (record && record.remark) ? record.remark : (readerId ? '读者 ' + String(readerId).slice(0, 6) : '读者');
@@ -2492,17 +2521,18 @@
 
   function renderContributionDialog(body, list, data, author, focus) {
     body.replaceChildren();
-    const summary = summarizeContributions(list);
+    const settledSummaryItems = author ? buildAuthorSettledSummaryItems(data, focus) : [];
+    const summary = summarizeContributions(author ? list.concat(settledSummaryItems) : list);
     const scopeNote = focus
-      ? '本章当前版本的读者意见'
-      : (author ? '全部读者、全部书、全部版本的贡献' : '只显示你自己的贡献');
+      ? (author ? '本章当前版本的读者意见与改法已定' : '本章当前版本的读者意见')
+      : (author ? '全部读者、全部书、全部版本的贡献与改法已定' : '只显示你自己的贡献');
     body.appendChild(makeEl('p', 'contrib-note', scopeNote));
     appendContributionSummary(body, summary);
     if (!author) appendMilestones(body, summary);
     if (!author) appendBookGroups(body, list, data);
     if (author) appendAuthorOnlySettled(body, list, focus || null);
     if (focus) {
-      body.appendChild(makeEl('div', 'contrib-section-title', '本章意见（' + list.length + ' 条）'));
+      body.appendChild(makeEl('div', 'contrib-section-title', '本章读者意见（' + list.length + ' 条）'));
       appendContributionList(body, list, data, { limit: 80 });
       return;
     }

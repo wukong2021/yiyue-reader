@@ -337,7 +337,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231i">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231j">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -1801,15 +1801,15 @@
     title.textContent = group.title;
     var meta = document.createElement('div');
     meta.className = 'review-meta';
-    var totalItems = group.currentNoteCount + group.currentChapterCommentCount;
+    var totalItems = group.currentNoteCount + group.currentChapterCommentCount + (group.currentSettledCount || 0);
     var pendingItems = group.currentPendingCount || 0;
-    var processedItems = Math.max(0, totalItems - (group.currentPendingContributionCount || 0));
+    var processedItems = Math.max(0, totalItems - ((group.currentPendingContributionCount || 0) + (group.currentPendingSettledCount || 0)));
     var metaParts = [
       '当前版本 ' + versionShort(group.currentVersion),
-      group.currentNoteCount + ' 条句级意见',
+      (group.currentNoteCount + (group.currentSettledCount || 0)) + ' 条句级意见',
       group.currentChapterCommentCount + ' 条章级评语',
       '待处理 ' + pendingItems + ' 项',
-      '已处理 ' + processedItems + ' 条',
+      '已处理 ' + processedItems + ' 项',
       group.currentReaderIds.length + ' 位读者'
     ];
     if (group.currentSettledCount) metaParts.push('改法已定 ' + group.currentSettledCount + ' 处（待处理 ' + (group.currentPendingSettledCount || 0) + ' 处）');
@@ -2009,8 +2009,9 @@
     pendingComments.forEach(function (comment) { pendingReaderSet[comment.readerId] = true; });
     var readerIds = Object.keys(pendingReaderSet);
     var pendingSentenceCount = pendingSentences.reduce(function (n, item) { return n + item.pending.length; }, 0);
-    var totalItems = (group.currentNoteCount || 0) + (group.currentChapterCommentCount || 0);
-    var processedItems = Math.max(0, totalItems - (pendingSentenceCount + pendingComments.length));
+    var pendingSentenceLevelCount = pendingSentenceCount + pendingSettledSentences.length;
+    var totalItems = (group.currentNoteCount || 0) + (group.currentChapterCommentCount || 0) + (group.currentSettledCount || 0);
+    var processedItems = Math.max(0, totalItems - (pendingSentenceLevelCount + pendingComments.length));
     var stats = pendingLabelStats(group);
     var statLine = stats.map(function (item) { return item.name + ' ' + item.count; }).join(' · ') || '暂无标签';
     var readerText = includeNames ? readerNamesFromIds(readerIds).join('、') : String(readerIds.length) + ' 位';
@@ -2021,9 +2022,9 @@
     if (group.chapterPath) lines.push('- 章节路径：' + group.chapterPath);
     lines.push('- 章节版本：' + (group.currentVersion || '未登记') + (group.versionInferred ? '（版本清单未登记，按最新圈注版本推定）' : ''));
     if (group.currentUpdatedAt) lines.push('- 版本更新时间：' + formatTime(group.currentUpdatedAt));
-    lines.push('- 句级意见（待处理）：' + pendingSentenceCount + ' 条');
+    lines.push('- 句级意见（待处理）：' + pendingSentenceLevelCount + ' 条');
     lines.push('- 章级评语（待处理）：' + pendingComments.length + ' 条');
-    lines.push('- 改法已定（待处理）：' + pendingSettledSentences.length + ' 处');
+    lines.push('- 其中改法已定（待处理）：' + pendingSettledSentences.length + ' 处');
     if (authorOnlySettled.length) lines.push('- 其中仅作者改法已定（无待处理读者意见）：' + authorOnlySettled.length + ' 处');
     lines.push('- 已处理（不进本包）：' + processedItems + ' 条');
     lines.push('- 参与读者：' + (readerIds.length ? readerText : '0 位'));
@@ -2319,12 +2320,37 @@
         });
       }
     });
+    var authorReaderId = '';
+    Object.keys(state.registry.readers).forEach(function (id) {
+      var record = state.registry.readers[id];
+      if (record && record.role === 'author' && !record.disabled && !authorReaderId) authorReaderId = id;
+    });
+    Object.keys(state.authorStates.items || {}).forEach(function (key) {
+      var item = state.authorStates.items[key];
+      if (!item || !item.settled) return;
+      var version = String(item.chapterSha || '').toLowerCase();
+      var manifest = versions[item.chapterPath] || null;
+      var currentVersion = manifest && manifest.sha ? String(manifest.sha).toLowerCase() : '';
+      var chapterUpdated = !!(currentVersion && version && currentVersion !== version);
+      var isCurrent = !currentVersion || !version || currentVersion === version;
+      list.push({
+        readerId: authorReaderId || 'author-state', book: item.book, chapterPath: item.chapterPath,
+        chapterFile: String(item.chapterPath || '').split('/').pop() || '', chapterTitle: item.chapterTitle || '',
+        version: version, isCurrent: isCurrent, chapterUpdated: chapterUpdated,
+        scope: 'sentence', subIndex: Number(item.subIndex) || 0, sentenceIndex: Number(item.sentenceIndex) || 0,
+        text: item.text || '', labels: [], comment: '',
+        updatedAt: item.statusUpdatedAt || item.updatedAt || '',
+        status: ADOPTION_STATUS[item.status] ? item.status : 'pending',
+        authorState: true
+      });
+    });
     return list;
   }
 
   function summarizeList(list) {
     var s = {
       total: list.length, sentence: 0, chapter: 0, comments: 0,
+      settled: 0,
       status: { adopted: 0, partial: 0, rejected: 0, pending: 0 },
       coveredChapters: 0, updatedChapters: 0, currentCount: 0, historyCount: 0,
       labels: {}, books: {}, readers: {}
@@ -2335,6 +2361,7 @@
       if (item.scope === 'chapter') { s.chapter++; s.comments++; }
       else {
         s.sentence++;
+        if (item.authorState) s.settled++;
         if (item.comment) s.comments++;
         (item.labels || []).forEach(function (id) { s.labels[id] = (s.labels[id] || 0) + 1; });
       }
@@ -2526,6 +2553,13 @@
       head.style.marginBottom = '4px';
       head.textContent = (item.scope === 'chapter' ? '章级评语' : '句级意见') + ' · 《' + item.book + '》' + (item.chapterTitle || item.chapterFile || '') + ' · ' + formatTime(item.updatedAt);
       block.appendChild(head);
+      if (item.authorState) {
+        var settledTag = document.createElement('span');
+        settledTag.className = 'settled-badge';
+        settledTag.textContent = '改法已定';
+        settledTag.style.marginBottom = '4px';
+        block.appendChild(settledTag);
+      }
       if (item.labels && item.labels.length) {
         var labelLine = document.createElement('div');
         labelLine.style.marginBottom = '4px';
@@ -2577,7 +2611,10 @@
     }
     addStat('参与读者', Object.keys(s.readers).length, function () { setActiveTab('readers'); });
     addStat('涉及书籍', Object.keys(s.books).length, function () { setActiveTab('review'); });
-    addStat('总意见', s.total, function () { setActiveTab('review'); });
+    addStat('总意见（含改法已定）', s.total, function () { setActiveTab('review'); });
+    addStat('句级意见', s.sentence, function () { setActiveTab('review'); });
+    addStat('改法已定', s.settled, function () { setActiveTab('review'); });
+    addStat('章级评语', s.chapter, function () { setActiveTab('review'); });
     addStat('当前版本', s.currentCount, function () { setActiveTab('review'); });
     addStat('历史版本', s.historyCount, function () { setActiveTab('review'); });
     addStat('评语条数', s.comments, function () { setActiveTab('review'); });
