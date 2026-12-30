@@ -142,6 +142,13 @@
   .disabled-readers summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 10px 4px; }
   .disabled-readers .reader-card { opacity: .78; }
   .back { display: inline-block; margin-top: 22px; color: var(--muted); font-size: 12px; text-decoration: none; }
+  .back:hover { color: var(--ink); }
+  .footer-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 22px; }
+  .footer-links .back { margin-top: 0; }
+  .footer-btn { border: 0; background: transparent; padding: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+  .footer-btn:hover { color: var(--ink); }
+  #copyDashBtn.copied { color: #237f74; border-color: currentColor; }
+  #copyDashBtn.copy-failed { color: #b3402f; border-color: currentColor; }
   @media (max-width: 520px) {
     .wrap { padding: 20px 14px 48px; }
     h1 { font-size: 22px; }
@@ -175,7 +182,7 @@
         <div class="row">
           <button id="addReaderBtn" type="button">登记新读者</button>
           <button class="ghost" id="refreshBtn" type="button">刷新</button>
-          <button class="ghost" id="logoutBtn" type="button">更换凭证</button>
+          <button class="ghost" id="copyDashBtn" type="button">复制后台凭证</button>
         </div>
       </div>
       <div class="error hidden" id="loadError"></div>
@@ -211,7 +218,10 @@
     </div>
 
     <div id="list"></div>
-    <a class="back" href="./?v=20261230f">← 返回阅读器</a>
+    <div class="footer-links">
+      <a class="back" href="./?v=20261230f">← 返回阅读器</a>
+      <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
+    </div>
 </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -1146,6 +1156,32 @@
     });
   });
   $('refreshBtn').addEventListener('click', loadAll);
+  $('copyDashBtn').addEventListener('click', function () {
+    var button = this;
+    var token = getToken();
+    if (!token) {
+      showToast('当前浏览器没有保存后台凭证。', true);
+      return;
+    }
+    copyText(token).then(function (ok) {
+      if (ok) {
+        button.textContent = '已复制';
+        button.classList.add('copied');
+        button.classList.remove('copy-failed');
+        showToast('后台凭证已复制');
+      } else {
+        button.textContent = '复制失败';
+        button.classList.add('copy-failed');
+        button.classList.remove('copied');
+        showToast('后台凭证复制失败，请重新生成后再试。', true);
+      }
+      clearTimeout(button._resetTimer);
+      button._resetTimer = setTimeout(function () {
+        button.textContent = '复制后台凭证';
+        button.classList.remove('copied', 'copy-failed');
+      }, 2200);
+    });
+  });
   $('logoutBtn').addEventListener('click', function () { clearToken(); showAuth(''); });
   $('addReaderBtn').addEventListener('click', function () { showRegisterForm(registerCard.classList.contains('hidden')); });
   $('regCancel').addEventListener('click', function () { showRegisterForm(false); });
