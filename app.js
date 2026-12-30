@@ -599,7 +599,8 @@
       if (state.expandedBook && !state.books.some((b) => b.title === state.expandedBook)) {
         state.expandedBook = null;
       }
-      loadCloudProgress();
+      await loadCloudProgress();
+      if (options.fromLogin) await resumeLastReading({ auto: true });
     } catch (err) {
       handleError(err);
     } finally {
@@ -4273,18 +4274,18 @@
     btn.classList.remove('is-hidden');
   }
 
-  function resumeLastReading() {
+  async function resumeLastReading(options = {}) {
     var progress = readLocalProgress();
     var record = progress.lastBook ? progress.books[progress.lastBook] : null;
     if (!record) {
       renderContinueButton();
-      return;
+      return false;
     }
     var book = state.books.find(function (b) { return b.title === record.book; });
     if (!book) {
-      toast('上次阅读的书暂时找不到');
+      if (!options.auto) toast('上次阅读的书暂时找不到');
       renderContinueButton();
-      return;
+      return false;
     }
     var units = bookUnits(book);
     var index = -1;
@@ -4297,11 +4298,12 @@
       }
     }
     if (index < 0) {
-      toast('上次阅读的章节已更新，请从目录里重新选择');
+      if (!options.auto) toast('上次阅读的章节已更新，请从目录里重新选择');
       renderContinueButton();
-      return;
+      return false;
     }
-    openBookUnit(book.title, index, { subIndex: record.subIndex, resume: record });
+    await openBookUnit(book.title, index, { subIndex: record.subIndex, resume: record });
+    return true;
   }
 
   function scheduleProgressSync(delay = 2500) {
@@ -4884,13 +4886,11 @@
     }
     window.addEventListener('beforeunload', () => {
       if (state.book && state.ttsSentences.length) saveTtsPosition(ttsState.currentIndex);
-      saveProgress();
       syncProgress({ keepalive: true });
       flushAnnotations({ keepalive: true });
       flushActivity({ keepalive: true });
     });
     window.addEventListener('pagehide', () => {
-      saveProgress();
       syncProgress({ keepalive: true });
       flushAnnotations({ keepalive: true });
       flushActivity({ keepalive: true });
