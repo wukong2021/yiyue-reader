@@ -277,7 +277,7 @@
         <div class="topbar-kpi" title="当前待处理意见数（含待处理改法已定）"><span>待处理</span><strong id="kpiPending">0</strong></div>
       </div>
       <div class="topbar-actions">
-        <a class="back" href="./?v=20261231y">返回阅读</a>
+        <a class="back" href="./?v=20261231z">返回阅读</a>
         <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
       </div>
     </div>
@@ -313,6 +313,7 @@
         </div>
         <div id="reviewLabelStats" class="label-stats"></div>
         <div class="toolbar-actions">
+          <button id="reviewRefreshBtn" type="button" class="ghost" title="重新读取云端章节版本、圈注和反馈，保留当前筛选">刷新章节</button>
           <label class="inline-check"><input id="reviewIncludeNames" type="checkbox" checked> 审稿包包含读者备注名</label>
           <span id="reviewSelectedCount" class="selected-count">已选 0 章</span>
           <button id="reviewCopySelectedBtn" type="button" disabled>复制所选审稿包</button>
@@ -3752,6 +3753,18 @@
   });
   $('reviewIncludeNames').addEventListener('change', function () {
     state.includeNames = this.checked;
+  });
+  $('reviewRefreshBtn').addEventListener('click', async function () {
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '刷新中…';
+    try {
+      await loadAll();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '刷新章节';
+    }
   });
   $('reviewClearSelectedBtn').addEventListener('click', function () {
     state.selectedChapters = {};
