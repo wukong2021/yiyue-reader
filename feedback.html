@@ -337,7 +337,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231f">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231g">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -2040,7 +2040,8 @@
       '',
       '- 读者问题标签只表示问题类别，不是改法；DSH 先结合原句、评语和上下文理解，再向作者提出建议。',
       '- “改法已定”是作者专属状态，只有作者能在阅读器或圈注后台设置；它不是问题标签，不计入读者贡献。',
-      '- DSH 不直接改稿。任何实际改稿前都要先征询作者；遇到“改法已定”，先问清作者已经确定的具体改法，不得自行替作者决定。',
+      '- **人工审稿第一步：先单独列出所有“改法已定”项，逐条向作者确认已经确定的具体改法；确认前不要改该句，也不要自行替作者决定。处理完这些再处理其他意见。**',
+      '- DSH 不直接改稿。任何实际改稿前都要先征询作者。',
       '- 同一句有不同标签或不同读者意见时，先列出分歧，由作者决定，不自行取舍。',
       '- “前后矛盾”要先核对上下文证据，不能只凭一句摘录就改设定。',
       '- 采纳状态（已采纳 / 部分采纳 / 未采纳 / 待处理）由作者确认后记录，DSH 不能把“章节已更新”直接当作某条意见被采纳。',
@@ -2060,6 +2061,31 @@
       '---',
       ''
     ];
+    var settledItems = [];
+    usable.forEach(function (group) {
+      var version = group.currentVersion || '';
+      (group.currentSentences || []).forEach(function (sentence) {
+        if (!pendingSentenceReaderIds(group, sentence, version).length) return;
+        if (!isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)) return;
+        settledItems.push({ group: group, sentence: sentence });
+      });
+    });
+    if (settledItems.length) {
+      var insertAt = lines.indexOf('---');
+      if (insertAt < 0) insertAt = lines.length;
+      var settledLines = [
+        '### 改法已定清单（人工审稿第一优先）',
+        '',
+        '- 共 ' + settledItems.length + ' 处。人工审稿开始时，请先逐条向作者确认已经确定的具体改法，再处理其他意见；不要跳过，也不要替作者决定。',
+        ''
+      ];
+      settledItems.forEach(function (item, index) {
+        var text = String(item.sentence.text || '').replace(/\s+/g, ' ').trim();
+        settledLines.push((index + 1) + '. 《' + item.group.book + '》' + item.group.title + '：' + text);
+      });
+      settledLines.push('');
+      lines.splice.apply(lines, [insertAt, 0].concat(settledLines));
+    }
     usable.forEach(function (group, index) {
       lines.push(packageChapterBlock(group, includeNames, index + 1));
     });
