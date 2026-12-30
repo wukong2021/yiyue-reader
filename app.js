@@ -23,11 +23,11 @@
   const THEMES = ['plum', 'day', 'sepia', 'night'];
   const THEME_NAMES = { plum: '淡梅', day: '日间', sepia: '护眼', night: '夜间' };
   const ANNOTATION_LABELS = [
-    { id: 'hard', name: '读着费劲', desc: '句子绕、断句不顺、指代不清' },
-    { id: 'weird', name: '说法奇怪', desc: '出戏、AI 味、用词或视角不自然' },
-    { id: 'contradict', name: '前后矛盾', desc: '和设定、上文或时间线对不上' },
-    { id: 'repeat', name: '重复啰嗦', desc: '信息重复、灌水、节奏拖' },
-    { id: 'weak', name: '力度不够', desc: '冲突、情绪或台词没打出来' }
+    { id: 'hard', name: '读着费劲', desc: '句子绕、断句不顺、指代不清', dsh: '做句子级顺畅化，不随便改事实和设定' },
+    { id: 'weird', name: '说法奇怪', desc: '出戏、AI 味、用词或视角不自然', dsh: '改说法、改语感，不擅自增删剧情' },
+    { id: 'contradict', name: '前后矛盾', desc: '和设定、上文或时间线对不上', dsh: '先核对上下文；不能确认就写“建议核查”，不直接改写' },
+    { id: 'repeat', name: '重复啰嗦', desc: '信息重复、灌水、节奏拖', dsh: '合并删减，保留必要信息和强调' },
+    { id: 'weak', name: '力度不够', desc: '冲突、情绪或台词没打出来', dsh: '加强节拍、动作和细节，不改变事件结果' }
   ];
   const ANNOTATION_LABEL_MAP = {};
   ANNOTATION_LABELS.forEach((label) => { ANNOTATION_LABEL_MAP[label.id] = label; });
@@ -1528,6 +1528,21 @@
       });
       list.appendChild(button);
     });
+    const guide = document.createElement('details');
+    guide.className = 'annotation-guide';
+    const guideSummary = document.createElement('summary');
+    guideSummary.textContent = '标签说明';
+    guide.appendChild(guideSummary);
+    const guideBody = document.createElement('div');
+    guideBody.className = 'annotation-guide-body';
+    ANNOTATION_LABELS.forEach((label) => {
+      const row = document.createElement('p');
+      const strong = document.createElement('strong');
+      strong.textContent = label.name;
+      row.append(strong, document.createTextNode('：' + label.desc + '。改稿时会按“' + label.dsh + '”处理。'));
+      guideBody.appendChild(row);
+    });
+    guide.appendChild(guideBody);
     const commentLabel = document.createElement('label');
     commentLabel.className = 'annotation-comment-label';
     commentLabel.textContent = '句级评语（可选）';
@@ -1555,7 +1570,7 @@
     const tip = document.createElement('p');
     tip.className = 'annotation-sheet-tip';
     tip.textContent = '点空白处关闭';
-    panel.append(title, sub, list, commentLabel, commentInput, actions, tip);
+    panel.append(title, sub, list, guide, commentLabel, commentInput, actions, tip);
     els.annotationSheet.classList.remove('is-hidden');
   }
 
