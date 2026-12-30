@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="color-scheme" content="light">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>梅笺 · 圈注回执</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23a85d70'/%3E%3Ctext x='32' y='44' font-size='36' text-anchor='middle' fill='%23fff' font-family='serif'%3E%E6%A2%85%3C/text%3E%3C/svg%3E">
 <style>
@@ -52,6 +55,19 @@
   }
   .field input { margin-top: 6px; }
   input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(168,93,112,.12); }
+  .token-input-row { display: flex; gap: 8px; align-items: stretch; margin-top: 6px; }
+  .token-input-row input { margin-top: 0; flex: 1; min-width: 0; }
+  .token-gen-btn {
+    flex: none; border: 1px solid var(--line); border-radius: 11px; background: transparent;
+    color: var(--accent); padding: 10px 12px; font-size: 12.5px; font-weight: 600;
+    white-space: nowrap; cursor: pointer;
+  }
+  .token-gen-btn:hover { background: var(--bg); }
+  .token-gen-btn:disabled { opacity: .45; cursor: default; }
+  .token-name-hint {
+    margin: 6px 0 0; font-size: 11px; line-height: 1.65; color: var(--muted);
+    font-family: ui-monospace, Consolas, monospace; word-break: break-all;
+  }
   button {
     border: 0; border-radius: 11px; background: var(--accent); color: var(--accent-ink);
     padding: 11px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
@@ -77,6 +93,17 @@
   .badge.badge-personal { color: var(--accent); }
   .reader-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .reader-actions button { padding: 8px 12px; font-size: 12.5px; }
+  .credential-panel { margin-top: 12px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--bg); }
+  .credential-title { font-size: 11px; color: var(--muted); letter-spacing: .06em; margin-bottom: 8px; }
+  .credential-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .credential-row + .credential-row { margin-top: 8px; }
+  .credential-label { flex: none; width: 64px; font-size: 12px; color: var(--muted); }
+  .credential-value {
+    flex: 1; min-width: 120px; font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.75; word-break: break-all; color: var(--ink);
+  }
+  .credential-row button { flex: none; padding: 5px 9px; font-size: 11.5px; border-radius: 8px; }
+  .credential-missing { font-size: 11.5px; line-height: 1.7; color: #b3402f; }
   .reader-empty { color: var(--muted); font-size: 13px; padding: 14px 2px 2px; line-height: 1.8; }
   .migrate-panel { margin-top: 12px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--bg); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .migrate-panel select { flex: 1; min-width: 160px; }
@@ -146,10 +173,25 @@
 
     <div class="card hidden" id="registerCard">
       <h2>登记新读者</h2>
-      <p class="hint">粘贴读者的阅读凭证和反馈凭证。页面只在当前浏览器校验并计算哈希，原始凭证不会写入反馈仓库。</p>
-      <div class="field"><label for="regRemark">备注名（只显示在回执页，可留空）</label><input id="regRemark" autocomplete="off" placeholder="例如：丽梅"></div>
-      <div class="field"><label for="regReadToken">阅读凭证</label><input id="regReadToken" type="password" autocomplete="off" placeholder="只能读取小说仓库的凭证"></div>
-      <div class="field"><label for="regFeedbackToken">反馈凭证</label><input id="regFeedbackToken" type="password" autocomplete="off" placeholder="能读写反馈仓库的凭证"></div>
+      <p class="hint">填写备注名后，可以点按钮去 GitHub 生成带名字的 Token。登记成功后，两枚读者凭证会明文保存在你的独立凭证库 my-novel-vault；配对校验仍只使用哈希。</p>
+      <p class="hint">生成按钮会打开新标签页，仓库和权限按页面提示选择，再点 Generate token 复制回来。后台自己的回执查看凭证只保存在当前浏览器，不会存进凭证库。</p>
+      <div class="field"><label for="regRemark">备注名（必填，只显示在凭证后台）</label><input id="regRemark" autocomplete="off" placeholder="例如：作者本人"></div>
+      <div class="field">
+        <label for="regReadToken">阅读凭证</label>
+        <div class="token-input-row">
+          <input id="regReadToken" type="password" autocomplete="off" placeholder="只能读取小说仓库的凭证">
+          <button type="button" class="token-gen-btn" id="genReadBtn" disabled>生成阅读凭证</button>
+        </div>
+        <p class="token-name-hint" id="readTokenNameHint">先填写备注名，再生成阅读凭证</p>
+      </div>
+      <div class="field">
+        <label for="regFeedbackToken">反馈凭证</label>
+        <div class="token-input-row">
+          <input id="regFeedbackToken" type="password" autocomplete="off" placeholder="能读写反馈仓库的凭证">
+          <button type="button" class="token-gen-btn" id="genFeedbackBtn" disabled>生成反馈凭证</button>
+        </div>
+        <p class="token-name-hint" id="feedbackTokenNameHint">先填写备注名，再生成反馈凭证</p>
+      </div>
       <div class="error hidden" id="regError"></div>
       <div class="row" style="justify-content: flex-start; margin-top: 12px;">
         <button id="regSubmit" type="button">确认登记</button>
@@ -158,7 +200,7 @@
     </div>
 
     <div id="list"></div>
-    <a class="back" href="./?v=20261230c">← 返回阅读器</a>
+    <a class="back" href="./?v=20261230d">← 返回阅读器</a>
   </section>
 </div>
 <script>
@@ -166,8 +208,13 @@
   'use strict';
   var OWNER = 'wukong2021';
   var FEEDBACK_REPO = 'my-novel-feedback';
+  var VAULT_REPO = 'my-novel-vault';
+  var VAULT_FILE = 'readers-tokens.json';
   var BOOK_REPO = 'my-novel';
   var KEY = 'yncloud.dashboard.token.v1';
+  var TOKEN_NAME_MAX = 40;
+  var PREFIX_READ = 'my-novel-reader-';
+  var PREFIX_FEEDBACK = 'my-novel-feedback-';
   var $ = function (id) { return document.getElementById(id); };
   var tokenInput = $('tokenInput');
   var authCard = $('authCard');
@@ -181,7 +228,14 @@
   var registerCard = $('registerCard');
   var regError = $('regError');
   var regSubmit = $('regSubmit');
-  var state = { registry: { version: 1, readers: {} }, registrySha: null, files: [] };
+  var state = {
+    registry: { version: 1, readers: {} },
+    registrySha: null,
+    vault: { version: 1, readers: {} },
+    vaultSha: null,
+    files: []
+  };
+  var registrationCode = '';
 
   function getToken() {
     try { return localStorage.getItem(KEY) || ''; } catch (_) { return ''; }
@@ -193,6 +247,17 @@
     try { localStorage.removeItem(KEY); } catch (_) {}
   }
   function showAuth(message) {
+    clearToken();
+    state.registry = { version: 1, readers: {} };
+    state.registrySha = null;
+    state.vault = { version: 1, readers: {} };
+    state.vaultSha = null;
+    state.files = [];
+    list.replaceChildren();
+    registerCard.classList.add('hidden');
+    $('regRemark').value = '';
+    $('regReadToken').value = '';
+    $('regFeedbackToken').value = '';
     content.classList.add('hidden');
     authCard.classList.remove('hidden');
     authError.textContent = message || '';
@@ -232,7 +297,7 @@
     var digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text)));
     return Array.from(new Uint8Array(digest)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
   }
-  async function api(path, options) {
+  async function repoApi(repo, path, options) {
     options = options || {};
     var headers = {
       'Authorization': 'Bearer ' + getToken(),
@@ -244,7 +309,7 @@
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(options.body);
     }
-    var res = await fetch('https://api.github.com/repos/' + OWNER + '/' + FEEDBACK_REPO + path, init);
+    var res = await fetch('https://api.github.com/repos/' + OWNER + '/' + repo + path, init);
     if (options.allow404 && res.status === 404) return null;
     if (!res.ok) {
       var err = new Error('HTTP ' + res.status);
@@ -253,6 +318,8 @@
     }
     return res;
   }
+  function api(path, options) { return repoApi(FEEDBACK_REPO, path, options); }
+  function vaultApi(path, options) { return repoApi(VAULT_REPO, path, options); }
   async function tokenCanAccess(token, repo) {
     var res = await fetch('https://api.github.com/repos/' + OWNER + '/' + repo, {
       headers: {
@@ -277,6 +344,28 @@
     if (message) {
       clearTimeout(flash.timer);
       flash.timer = setTimeout(function () { banner.classList.add('hidden'); }, 6000);
+    }
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    } catch (_) {
+      return false;
     }
   }
   function remarkOf(readerId) {
@@ -309,17 +398,48 @@
     if (data && data.content && data.content.sha) state.registrySha = data.content.sha;
   }
 
+  async function loadVault() {
+    var res = await vaultApi('/contents/' + VAULT_FILE + '?ref=main', { allow404: true });
+    if (!res) {
+      state.vault = { version: 1, readers: {} };
+      state.vaultSha = null;
+      return;
+    }
+    var data = await res.json();
+    var parsed = null;
+    try { parsed = JSON.parse(base64ToUtf8(data.content)); } catch (_) { parsed = null; }
+    if (!parsed || !parsed.readers || typeof parsed.readers !== 'object') {
+      throw new Error('凭证库文件格式不正确');
+    }
+    state.vault = { version: 1, readers: parsed.readers };
+    state.vaultSha = data.sha || null;
+  }
+
+  async function saveVault(message) {
+    var body = {
+      message: message,
+      content: utf8ToBase64(JSON.stringify(state.vault, null, 2)),
+      branch: 'main'
+    };
+    if (state.vaultSha) body.sha = state.vaultSha;
+    var res = await vaultApi('/contents/' + VAULT_FILE, { method: 'PUT', body: body });
+    var data = await res.json();
+    if (data && data.content && data.content.sha) state.vaultSha = data.content.sha;
+  }
+
   async function loadAll() {
     loadError.classList.add('hidden');
     summary.textContent = '正在读取…';
     list.replaceChildren();
     try {
+      await Promise.all([api(''), vaultApi('')]);
       var treeRes = await api('/git/trees/main?recursive=1');
       var tree = await treeRes.json();
       var blobs = (tree.tree || []).filter(function (item) {
         return item.type === 'blob' && /^annotations\/[^/]+\/.+\.json$/.test(item.path);
       });
       await loadRegistry();
+      await loadVault();
       var files = [];
       for (var i = 0; i < blobs.length; i++) {
         var blob = blobs[i];
@@ -344,13 +464,13 @@
       state.files = files;
       render();
     } catch (err) {
-      if (err && (err.status === 401 || err.status === 403)) {
+      if (err && (err.status === 401 || err.status === 403 || err.status === 404)) {
         clearToken();
-        showAuth('凭证无效或没有权限。');
+        showAuth('凭证无效，或没有同时访问 my-novel-feedback 和 my-novel-vault 的权限。');
         return;
       }
       summary.textContent = '读取失败';
-      loadError.textContent = '无法读取圈注。请检查网络或凭证，或稍后重试。';
+      loadError.textContent = '无法读取圈注或凭证库。请检查网络、凭证权限，或稍后重试。';
       loadError.classList.remove('hidden');
     }
   }
@@ -374,6 +494,63 @@
     }).sort(function (a, b) {
       return remarkOf(a).localeCompare(remarkOf(b), 'zh-CN') || a.localeCompare(b);
     });
+  }
+
+  function renderCredentials(readerId) {
+    var panel = document.createElement('div');
+    panel.className = 'credential-panel';
+    var title = document.createElement('div');
+    title.className = 'credential-title';
+    title.textContent = '读者凭证（明文保存在独立凭证库）';
+    panel.appendChild(title);
+    var saved = state.vault && state.vault.readers && state.vault.readers[readerId];
+    if (!saved) {
+      var missing = document.createElement('div');
+      missing.className = 'credential-missing';
+      missing.textContent = '凭证库中没有这位读者的明文凭证。';
+      panel.appendChild(missing);
+      return panel;
+    }
+    function addRow(label, value) {
+      var row = document.createElement('div');
+      row.className = 'credential-row';
+      var name = document.createElement('span');
+      name.className = 'credential-label';
+      name.textContent = label;
+      var code = document.createElement('code');
+      code.className = 'credential-value';
+      code.textContent = '••••••••••••••••';
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ghost';
+      toggle.textContent = '显示';
+      var copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'ghost';
+      copy.textContent = '复制';
+      var visible = false;
+      if (!value) {
+        code.textContent = '未保存';
+        toggle.disabled = true;
+        copy.disabled = true;
+      } else {
+        toggle.addEventListener('click', function () {
+          visible = !visible;
+          code.textContent = visible ? value : '••••••••••••••••';
+          toggle.textContent = visible ? '隐藏' : '显示';
+        });
+        copy.addEventListener('click', function () {
+          copyText(value).then(function (ok) {
+            flash(ok ? label + '已复制。' : label + '复制失败，请点“显示”后手动复制。', !ok);
+          });
+        });
+      }
+      row.append(name, code, toggle, copy);
+      return row;
+    }
+    panel.appendChild(addRow('阅读凭证', saved.readingToken || ''));
+    panel.appendChild(addRow('反馈凭证', saved.feedbackToken || ''));
+    return panel;
   }
 
   function renderReader(readerId, options) {
@@ -444,6 +621,9 @@
     }
     if (actions.childNodes.length) head.appendChild(actions);
     card.appendChild(head);
+    if (record && !record.disabled && !options.readonly) {
+      card.appendChild(renderCredentials(readerId));
+    }
 
     if (!record && !options.readonly) {
       var note = document.createElement('p');
@@ -670,7 +850,7 @@
     } catch (err) {
       await loadAll();
       var message = '迁移没有完成，已保留旧读者记录。';
-      if (err && err.status === 403) message = '回执查看凭证没有写入权限，请重新生成时把反馈仓库的 Contents 设为 Read and write。';
+      if (err && err.status === 403) message = '回执查看凭证没有写入权限；需要同时能读写 my-novel-feedback 和 my-novel-vault。';
       else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
       flash(message, true);
     }
@@ -686,12 +866,17 @@
     record.updatedAt = new Date().toISOString();
     try {
       await saveRegistry('reader: update remark ' + readerId);
+      if (state.vault && state.vault.readers && state.vault.readers[readerId]) {
+        state.vault.readers[readerId].remark = record.remark;
+        state.vault.readers[readerId].updatedAt = record.updatedAt;
+        try { await saveVault('reader tokens: update remark ' + readerId); } catch (_) {}
+      }
       render();
       flash('备注名已保存。');
     } catch (err) {
       record.remark = previous;
       var message = '备注名没有保存。';
-      if (err && err.status === 403) message = '回执查看凭证没有写入权限，请重新生成时把反馈仓库的 Contents 设为 Read and write。';
+      if (err && err.status === 403) message = '回执查看凭证没有写入权限；需要同时能读写 my-novel-feedback 和 my-novel-vault。';
       else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
       flash(message, true);
     }
@@ -714,19 +899,105 @@
       record.personal = previous;
       record.updatedAt = previousUpdatedAt;
       var message = '专属书房设置没有保存。';
-      if (err && err.status === 403) message = '回执查看凭证没有写入权限，请重新生成时把反馈仓库的 Contents 设为 Read and write。';
+      if (err && err.status === 403) message = '回执查看凭证没有写入权限；需要同时能读写 my-novel-feedback 和 my-novel-vault。';
       else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
       flash(message, true);
     }
+  }
+
+  function randomRegistrationCode() {
+    var chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    var out = '';
+    try {
+      var values = new Uint32Array(4);
+      (window.crypto || window.msCrypto).getRandomValues(values);
+      for (var i = 0; i < values.length; i++) out += chars[values[i] % chars.length];
+    } catch (_) {
+      for (var j = 0; j < 4; j++) out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return out;
+  }
+
+  function sanitizeTokenRemark(remark) {
+    var text = String(remark || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+    text = text.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '-');
+    return text;
+  }
+
+  function buildTokenInfo(kind, remark) {
+    var isRead = kind === 'read';
+    var prefix = isRead ? PREFIX_READ : PREFIX_FEEDBACK;
+    var suffix = '-' + (registrationCode || randomRegistrationCode());
+    var budget = Math.max(1, TOKEN_NAME_MAX - prefix.length - suffix.length);
+    var label = sanitizeTokenRemark(remark).slice(0, budget) || 'reader';
+    var name = prefix + label + suffix;
+    var description = isRead
+      ? 'yiyue reader token for my-novel'
+      : 'yiyue feedback token for my-novel-feedback';
+    var url = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent(name) +
+      '&description=' + encodeURIComponent(description) +
+      '&target_name=' + encodeURIComponent(OWNER) +
+      '&expires_in=365&contents=' + (isRead ? 'read' : 'write');
+    return { name: name, url: url };
+  }
+
+  function updateRegistrationLinks() {
+    var remark = $('regRemark').value.trim();
+    var readBtn = $('genReadBtn');
+    var feedbackBtn = $('genFeedbackBtn');
+    var readHint = $('readTokenNameHint');
+    var feedbackHint = $('feedbackTokenNameHint');
+    if (!remark) {
+      readBtn.disabled = true;
+      feedbackBtn.disabled = true;
+      readBtn.dataset.url = '';
+      feedbackBtn.dataset.url = '';
+      readHint.textContent = '先填写备注名，再生成阅读凭证';
+      feedbackHint.textContent = '先填写备注名，再生成反馈凭证';
+      return;
+    }
+    var readInfo = buildTokenInfo('read', remark);
+    var feedbackInfo = buildTokenInfo('feedback', remark);
+    readBtn.disabled = false;
+    feedbackBtn.disabled = false;
+    readBtn.dataset.url = readInfo.url;
+    readBtn.dataset.tokenName = readInfo.name;
+    feedbackBtn.dataset.url = feedbackInfo.url;
+    feedbackBtn.dataset.tokenName = feedbackInfo.name;
+    readHint.textContent = 'Token 名称：' + readInfo.name + '。打开 GitHub 后选 Only select repositories → my-novel，权限 Contents: Read-only。';
+    feedbackHint.textContent = 'Token 名称：' + feedbackInfo.name + '。打开 GitHub 后选 Only select repositories → my-novel-feedback，权限 Contents: Read and write。';
+  }
+
+  function openTokenGeneration(kind) {
+    var remark = $('regRemark').value.trim();
+    if (!remark) {
+      regError.textContent = '请先填写备注名，再生成凭证。';
+      regError.classList.remove('hidden');
+      return;
+    }
+    regError.classList.add('hidden');
+    var info = buildTokenInfo(kind, remark);
+    window.open(info.url, '_blank', 'noopener');
+    flash('已打开 GitHub 页面；生成后复制 Token 回到这里粘贴。');
+  }
+
+  function registrationCredentialError(err) {
+    if (err && (err.status === 403 || err.status === 404)) {
+      return '登记失败：回执查看凭证需要同时能读写 my-novel-feedback 和 my-novel-vault，请重新生成凭证并勾选这两个仓库。';
+    }
+    if (err && err.status === 409) return '登记失败：写入冲突，请刷新后重试。';
+    return '登记失败，请稍后重试。';
   }
 
   function showRegisterForm(show) {
     registerCard.classList.toggle('hidden', !show);
     regError.classList.add('hidden');
     if (show) {
+      registrationCode = randomRegistrationCode();
       $('regRemark').value = '';
       $('regReadToken').value = '';
       $('regFeedbackToken').value = '';
+      updateRegistrationLinks();
     }
   }
 
@@ -735,6 +1006,7 @@
     var readToken = $('regReadToken').value.trim();
     var feedbackToken = $('regFeedbackToken').value.trim();
     regError.classList.add('hidden');
+    if (!remark) { regError.textContent = '请填写备注名'; regError.classList.remove('hidden'); return; }
     if (!readToken) { regError.textContent = '请填写阅读凭证'; regError.classList.remove('hidden'); return; }
     if (!feedbackToken) { regError.textContent = '请填写反馈凭证'; regError.classList.remove('hidden'); return; }
     regSubmit.disabled = true;
@@ -751,17 +1023,37 @@
       var feedbackHash = hashes[1];
       var readerId = readHash.slice(0, 12);
       await loadRegistry();
+      await loadVault();
       if (state.registry.readers[readerId]) {
         regError.textContent = '这组阅读凭证已经登记过了，可以直接改备注。';
         regError.classList.remove('hidden');
         return;
       }
       var now = new Date().toISOString();
+      var previousVaultEntry = state.vault.readers[readerId] || null;
+      state.vault.readers[readerId] = {
+        readerId: readerId,
+        remark: remark,
+        readingToken: readToken,
+        feedbackToken: feedbackToken,
+        savedAt: (previousVaultEntry && previousVaultEntry.savedAt) || now,
+        updatedAt: now
+      };
+      try {
+        await saveVault('reader tokens: register ' + readerId);
+      } catch (err) {
+        if (previousVaultEntry) state.vault.readers[readerId] = previousVaultEntry;
+        else delete state.vault.readers[readerId];
+        regError.textContent = registrationCredentialError(err);
+        regError.classList.remove('hidden');
+        return;
+      }
+      var previousRegistryEntry = state.registry.readers[readerId] || null;
       state.registry.readers[readerId] = {
         readerId: readerId,
         readTokenHash: readHash,
         feedbackTokenHash: feedbackHash,
-        remark: remark || '未命名读者',
+        remark: remark,
         personal: false,
         createdAt: now,
         updatedAt: now,
@@ -771,21 +1063,22 @@
       try {
         await saveRegistry('reader: register ' + readerId);
       } catch (err) {
-        delete state.registry.readers[readerId];
-        var message = '登记失败，请稍后重试。';
-        if (err && err.status === 403) message = '回执查看凭证没有写入权限，请重新生成时把反馈仓库的 Contents 设为 Read and write。';
-        else if (err && err.status === 409) message = '写入冲突，请刷新后重试。';
-        regError.textContent = message;
+        if (previousRegistryEntry) state.registry.readers[readerId] = previousRegistryEntry;
+        else delete state.registry.readers[readerId];
+        if (previousVaultEntry) state.vault.readers[readerId] = previousVaultEntry;
+        else delete state.vault.readers[readerId];
+        try { await saveVault('reader tokens: rollback ' + readerId); } catch (_) {}
+        regError.textContent = registrationCredentialError(err);
         regError.classList.remove('hidden');
         return;
       }
       showRegisterForm(false);
       await loadAll();
-      flash('已登记「' + remarkOf(readerId) + '」。把阅读链接和这两枚凭证发给这位读者即可。');
+      flash('已登记「' + remarkOf(readerId) + '」，两枚凭证已明文存入凭证库。把阅读链接和这两枚凭证发给这位读者即可。');
     } catch (err) {
       regError.textContent = err && err.status === 0
         ? '暂时连不上网络，请检查后再试。'
-        : '登记失败，请检查网络或稍后重试。';
+        : registrationCredentialError(err);
       regError.classList.remove('hidden');
     } finally {
       regSubmit.disabled = false;
@@ -800,13 +1093,13 @@
     loginBtn.textContent = '验证中…';
     setToken(token);
     authError.classList.add('hidden');
-    api('', false).then(function () {
+    Promise.all([api(''), vaultApi('')]).then(function () {
       authCard.classList.add('hidden');
       content.classList.remove('hidden');
       loadAll();
     }).catch(function () {
       clearToken();
-      showAuth('凭证无效或没有权限。');
+      showAuth('凭证无效，或没有同时访问 my-novel-feedback 和 my-novel-vault 的权限。');
     });
   });
   $('refreshBtn').addEventListener('click', loadAll);
@@ -814,6 +1107,9 @@
   $('addReaderBtn').addEventListener('click', function () { showRegisterForm(registerCard.classList.contains('hidden')); });
   $('regCancel').addEventListener('click', function () { showRegisterForm(false); });
   regSubmit.addEventListener('click', registerReader);
+  $('regRemark').addEventListener('input', updateRegistrationLinks);
+  $('genReadBtn').addEventListener('click', function () { openTokenGeneration('read'); });
+  $('genFeedbackBtn').addEventListener('click', function () { openTokenGeneration('feedback'); });
   tokenInput.addEventListener('keydown', function (event) { if (event.key === 'Enter') loginBtn.click(); });
 
   consumeHash();
