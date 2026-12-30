@@ -505,3 +505,16 @@ body[data-theme="night"] .danger{color:#ef9a8c}
 @media (prefers-reduced-motion:reduce){
   *{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
+.tts-sentence.author-settled{box-shadow:inset 0 -2px 0 rgba(35,127,116,.55)}
+.author-settled-tag{
+  display:inline-flex;align-items:center;margin-left:4px;padding:1px 7px;
+  border:1px solid currentColor;border-radius:999px;background:var(--card);
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:11px;
+  line-height:1.5;font-weight:600;vertical-align:baseline;text-indent:0;cursor:pointer;
+  color:#237f74;
+}
+.author-settled-tag:hover{filter:brightness(.94)}
+.author-state-toggle{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:12.5px;color:var(--muted)}
+.author-state-toggle button{padding:6px 12px;font-size:12.5px}
+.author-state-note{font-size:11px;color:var(--muted)}
+.settled-chip{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid currentColor;color:#237f74;font-size:11px;font-weight:600;white-space:nowrap}

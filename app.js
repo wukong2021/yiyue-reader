@@ -842,6 +842,9 @@
       showReader();
       renderCurrent(false);
       loadAnnotationsForUnit(book, unit);
+      if (isAuthor()) {
+        ensureAuthorStates(false).then(() => { if (state.book === book) applyAuthorStateClasses(); });
+      }
       renderBooks();
       closeShelf();
       setStatus('加载完成', '');
@@ -1324,28 +1327,30 @@
       span.classList.remove('annotated', ...labelClasses);
     });
     const entry = getAnnotationEntry(false);
-    if (!entry || !Array.isArray(entry.annotations)) return;
-    for (const item of entry.annotations) {
-      if (item.subIndex !== state.subIndex) continue;
-      if (!hasAnnotationContent(item)) continue;
-      const span = els.prose.querySelector(`.tts-sentence[data-tts-index="${Number(item.sentenceIndex)}"]`);
-      if (!span) continue;
-      const labels = annotationLabelsOf(item);
-      const comment = annotationCommentOf(item);
-      span.classList.add('annotated');
-      labels.forEach((id) => span.classList.add('label-' + id));
-      const tag = document.createElement('button');
-      tag.type = 'button';
-      tag.className = 'annotation-tag' + (labels.length ? ' label-' + labels[0] : '');
-      tag.textContent = labels.length ? labels.map((id) => ANNOTATION_LABEL_MAP[id].name).join(' · ') : '评语';
-      if (comment) tag.textContent += labels.length ? ' · ✎' : ' ✎';
-      tag.title = comment ? '评语：' + comment : '点击修改或取消反馈';
-      tag.addEventListener('click', (event) => {
-        event.stopPropagation();
-        openAnnotationSheet(span, Number(item.sentenceIndex));
-      });
-      span.insertAdjacentElement('afterend', tag);
+    if (entry && Array.isArray(entry.annotations)) {
+      for (const item of entry.annotations) {
+        if (item.subIndex !== state.subIndex) continue;
+        if (!hasAnnotationContent(item)) continue;
+        const span = els.prose.querySelector(`.tts-sentence[data-tts-index="${Number(item.sentenceIndex)}"]`);
+        if (!span) continue;
+        const labels = annotationLabelsOf(item);
+        const comment = annotationCommentOf(item);
+        span.classList.add('annotated');
+        labels.forEach((id) => span.classList.add('label-' + id));
+        const tag = document.createElement('button');
+        tag.type = 'button';
+        tag.className = 'annotation-tag' + (labels.length ? ' label-' + labels[0] : '');
+        tag.textContent = labels.length ? labels.map((id) => ANNOTATION_LABEL_MAP[id].name).join(' · ') : '评语';
+        if (comment) tag.textContent += labels.length ? ' · ✎' : ' ✎';
+        tag.title = comment ? '评语：' + comment : '点击修改或取消反馈';
+        tag.addEventListener('click', (event) => {
+          event.stopPropagation();
+          openAnnotationSheet(span, Number(item.sentenceIndex));
+        });
+        span.insertAdjacentElement('afterend', tag);
+      }
     }
+    if (isAuthor()) applyAuthorStateClasses();
   }
 
   function findAnnotation(entry, sentenceIndex) {
@@ -1543,6 +1548,26 @@
       guideBody.appendChild(row);
     });
     guide.appendChild(guideBody);
+    let authorStateRow = null;
+    if (isAuthor()) {
+      const unit = state.units[state.unitIndex];
+      const unitPath = unit && unit.file ? unit.file.path : '';
+      const version = unit && unit.file ? String(unit.file.sha || '').toLowerCase() : '';
+      const settledNow = isAuthorSettledFor(state.book.title, unitPath, version, state.subIndex, sentenceIndex);
+      authorStateRow = document.createElement('div');
+      authorStateRow.className = 'author-state-toggle';
+      const stateLabel = document.createElement('span');
+      stateLabel.textContent = '作者状态：';
+      const stateBtn = document.createElement('button');
+      stateBtn.type = 'button';
+      stateBtn.className = 'btn' + (settledNow ? ' primary' : ' ghost');
+      stateBtn.textContent = settledNow ? '改法已定（点击取消）' : '标记改法已定';
+      stateBtn.addEventListener('click', () => toggleAuthorSettled(span, sentenceIndex));
+      const stateNote = document.createElement('span');
+      stateNote.className = 'author-state-note';
+      stateNote.textContent = '仅作者可见，不计入读者贡献';
+      authorStateRow.append(stateLabel, stateBtn, stateNote);
+    }
     const commentLabel = document.createElement('label');
     commentLabel.className = 'annotation-comment-label';
     commentLabel.textContent = '句级评语（可选）';
@@ -1570,7 +1595,9 @@
     const tip = document.createElement('p');
     tip.className = 'annotation-sheet-tip';
     tip.textContent = '点空白处关闭';
-    panel.append(title, sub, list, guide, commentLabel, commentInput, actions, tip);
+    panel.append(title, sub, list, guide);
+    if (authorStateRow) panel.appendChild(authorStateRow);
+    panel.append(commentLabel, commentInput, actions, tip);
     els.annotationSheet.classList.remove('is-hidden');
   }
 
@@ -1912,6 +1939,141 @@
     return !!(state.auth && state.auth.role === 'author');
   }
 
+  /* ---------- 作者状态：改法已定（仅作者读取/写入） ---------- */
+  const authorStateCache = { data: null, sha: null, at: 0, loading: null };
+
+  function authorStateKey(book, chapterPath, version, subIndex, sentenceIndex) {
+    return [book, chapterPath, version || '', Number(subIndex) || 0, Number(sentenceIndex) || 0].join('|');
+  }
+
+  async function fetchAuthorStatesFile() {
+    const res = await feedbackApi('/contents/author-states.json?ref=main');
+    if (res.status === 404) return { items: {}, sha: null };
+    if (!res.ok) throw new Error('author states read failed ' + res.status);
+    const data = await res.json();
+    let parsed = null;
+    try { parsed = JSON.parse(base64ToUtf8(data.content)); } catch (_) { parsed = null; }
+    const items = parsed && parsed.items && typeof parsed.items === 'object' ? parsed.items : {};
+    return { items: items, sha: data.sha || null };
+  }
+
+  function currentAuthorStates() {
+    if (!isAuthor() || !authorStateCache.data || !state.book) return [];
+    const unit = state.units[state.unitIndex];
+    if (!unit || !unit.file) return [];
+    const version = String(unit.file.sha || '').toLowerCase();
+    const book = state.book.title;
+    const path = unit.file.path;
+    const items = authorStateCache.data.items || {};
+    return Object.keys(items).map((key) => items[key]).filter((item) =>
+      item && item.settled && item.book === book && item.chapterPath === path &&
+      String(item.chapterSha || '').toLowerCase() === version &&
+      Number(item.subIndex) === state.subIndex);
+  }
+
+  function isAuthorSettledFor(book, chapterPath, version, subIndex, sentenceIndex) {
+    if (!isAuthor() || !authorStateCache.data) return false;
+    const key = authorStateKey(book, chapterPath, String(version || '').toLowerCase(), subIndex, sentenceIndex);
+    const item = (authorStateCache.data.items || {})[key];
+    return !!(item && item.settled);
+  }
+
+  function applyAuthorStateClasses() {
+    if (!els.prose) return;
+    els.prose.querySelectorAll('.author-settled-tag').forEach((node) => node.remove());
+    els.prose.querySelectorAll('.tts-sentence').forEach((span) => span.classList.remove('author-settled'));
+    if (!isAuthor()) return;
+    currentAuthorStates().forEach((item) => {
+      const span = els.prose.querySelector(`.tts-sentence[data-tts-index="${Number(item.sentenceIndex)}"]`);
+      if (!span) return;
+      span.classList.add('author-settled');
+      const tag = document.createElement('button');
+      tag.type = 'button';
+      tag.className = 'author-settled-tag';
+      tag.textContent = '改法已定';
+      tag.title = '作者专属状态，点击修改';
+      tag.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openAnnotationSheet(span, Number(item.sentenceIndex));
+      });
+      let anchor = span;
+      let next = anchor.nextElementSibling;
+      while (next && next.classList.contains('annotation-tag')) { anchor = next; next = anchor.nextElementSibling; }
+      anchor.insertAdjacentElement('afterend', tag);
+    });
+  }
+
+  function ensureAuthorStates(force) {
+    if (!isAuthor()) return Promise.resolve(null);
+    if (!force && authorStateCache.data && Date.now() - authorStateCache.at < 30000) {
+      return Promise.resolve(authorStateCache);
+    }
+    if (!force && authorStateCache.loading) return authorStateCache.loading;
+    const task = fetchAuthorStatesFile().then((file) => {
+      authorStateCache.data = { items: file.items || {} };
+      authorStateCache.sha = file.sha || null;
+      authorStateCache.at = Date.now();
+      applyAuthorStateClasses();
+      return authorStateCache;
+    }).catch(() => null).finally(() => {
+      if (authorStateCache.loading === task) authorStateCache.loading = null;
+    });
+    authorStateCache.loading = task;
+    return task;
+  }
+
+  async function toggleAuthorSettled(span, sentenceIndex) {
+    if (!isAuthor() || !state.book || !state.units.length) return;
+    const book = state.book;
+    const unit = state.units[state.unitIndex];
+    const chapter = state.unitChapters[state.subIndex];
+    if (!unit || !unit.file) return;
+    const version = String(unit.file.sha || '').toLowerCase();
+    const index = Number(sentenceIndex);
+    const key = authorStateKey(book.title, unit.file.path, version, state.subIndex, index);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const file = await fetchAuthorStatesFile();
+        const items = file.items || {};
+        const on = !!(items[key] && items[key].settled);
+        if (on) delete items[key];
+        else items[key] = {
+          settled: true,
+          updatedAt: new Date().toISOString(),
+          book: book.title,
+          chapterPath: unit.file.path,
+          chapterSha: version,
+          subIndex: state.subIndex,
+          sentenceIndex: index,
+          text: span ? (span.textContent || '') : '',
+          chapterTitle: chapter ? chapter.title : ''
+        };
+        const res = await feedbackApi('/contents/author-states.json', {
+          method: 'PUT',
+          body: {
+            message: 'author-state: ' + (on ? 'clear' : 'settled') + ' ' + book.title + ' / ' + (unit.file.name || '') + ' / ' + index,
+            content: toBase64Utf8(JSON.stringify({ version: 1, items: items }, null, 2)),
+            branch: 'main',
+            ...(file.sha ? { sha: file.sha } : {})
+          }
+        });
+        if (res.status === 409) continue;
+        if (!res.ok) throw new Error('author state write failed ' + res.status);
+        const putData = await res.json();
+        authorStateCache.data = { items: items };
+        authorStateCache.sha = putData && putData.content ? putData.content.sha : null;
+        authorStateCache.at = Date.now();
+        applyAuthorStateClasses();
+        openAnnotationSheet(span, index);
+        toast(on ? '已取消改法已定' : '已标记改法已定');
+        return;
+      } catch (_) {
+        // 冲突或网络失败时再试
+      }
+    }
+    toast('改法已定没有保存，请稍后重试');
+  }
+
   function feedbackJsonFile(path) {
     return feedbackApi('/contents/' + path.split('/').map(encodeURIComponent).join('/') + '?ref=main')
       .then((res) => {
@@ -2243,6 +2405,7 @@
       const head = makeEl('div', 'contrib-item-head');
       head.appendChild(makeEl('span', 'contrib-item-who', readerDisplayName(data, item.readerId)));
       head.appendChild(statusBadge(item.status));
+      if (item.settled) head.appendChild(makeEl('span', 'settled-chip', '改法已定'));
       if (item.scope === 'chapter') head.appendChild(makeEl('span', 'contrib-scope', '本章评语'));
       card.appendChild(head);
       if (item.labels && item.labels.length) card.appendChild(labelBadges(item.labels));
@@ -2287,6 +2450,43 @@
     });
   }
 
+  function appendAuthorOnlySettled(body, list, focus) {
+    if (!isAuthor() || !authorStateCache.data) return;
+    const sentenceKeys = {};
+    (list || []).forEach((item) => {
+      if (item.scope !== 'sentence') return;
+      sentenceKeys[item.book + '|' + item.chapterPath + '|' + String(item.version || '').toLowerCase() + '|' +
+        (Number(item.subIndex) || 0) + '|' + (Number(item.sentenceIndex) || 0)] = true;
+    });
+    const items = Object.keys(authorStateCache.data.items || {}).map((key) => authorStateCache.data.items[key]).filter((item) => {
+      if (!item || !item.settled) return false;
+      if (focus) {
+        if (item.book !== focus.book.title || item.chapterPath !== focus.unit.file.path) return false;
+        if (String(item.chapterSha || '').toLowerCase() !== String(focus.unit.file.sha || '').toLowerCase()) return false;
+      }
+      const key = item.book + '|' + item.chapterPath + '|' + String(item.chapterSha || '').toLowerCase() + '|' +
+        (Number(item.subIndex) || 0) + '|' + (Number(item.sentenceIndex) || 0);
+      return !sentenceKeys[key];
+    });
+    if (!items.length) return;
+    body.appendChild(makeEl('div', 'contrib-section-title', '改法已定（仅作者）'));
+    items.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    items.slice(0, 40).forEach((item) => {
+      const card = makeEl('div', 'contrib-item author-settled-only');
+      const head = makeEl('div', 'contrib-item-head');
+      head.appendChild(makeEl('span', 'settled-chip', '改法已定'));
+      head.appendChild(makeEl('span', 'contrib-scope', '仅作者'));
+      card.appendChild(head);
+      card.appendChild(makeEl('div', 'contrib-item-text', item.text || ''));
+      const meta = [
+        '《' + item.book + '》' + (item.chapterTitle || ''),
+        item.updatedAt ? formatContributionTime(item.updatedAt) : ''
+      ].filter(Boolean);
+      card.appendChild(makeEl('div', 'contrib-item-meta', meta.join(' · ')));
+      body.appendChild(card);
+    });
+  }
+
   function renderContributionDialog(body, list, data, author, focus) {
     body.replaceChildren();
     const summary = summarizeContributions(list);
@@ -2297,6 +2497,7 @@
     appendContributionSummary(body, summary);
     if (!author) appendMilestones(body, summary);
     if (!author) appendBookGroups(body, list, data);
+    if (author) appendAuthorOnlySettled(body, list, focus || null);
     if (focus) {
       body.appendChild(makeEl('div', 'contrib-section-title', '本章意见（' + list.length + ' 条）'));
       appendContributionList(body, list, data, { limit: 80 });
@@ -2343,7 +2544,10 @@
     }
     openDialog(author ? (focus ? '本章共读' : '共读') : '我的贡献', (body) => {
       body.appendChild(makeEl('p', 'contrib-note', '正在读取贡献…'));
-      loadContributionData(author ? 'all' : 'mine', true).then((data) => {
+      Promise.all([
+        loadContributionData(author ? 'all' : 'mine', true),
+        author ? ensureAuthorStates(true) : Promise.resolve(null)
+      ]).then(([data]) => {
         if (!data) { body.replaceChildren(makeEl('p', 'contrib-note', '暂时读不到贡献数据。')); return; }
         let list = buildContributions(data);
         if (author && focus) {
@@ -2352,7 +2556,12 @@
             item.book === focus.book.title && item.chapterPath === focus.unit.file.path &&
             (!version || !item.version || item.version === version));
         }
-        renderContributionDialog(body, list, data, author, Boolean(focus));
+        if (author) {
+          list = list.map((item) => Object.assign({}, item, {
+            settled: item.scope === 'sentence' && isAuthorSettledFor(item.book, item.chapterPath, item.version, item.subIndex, item.sentenceIndex)
+          }));
+        }
+        renderContributionDialog(body, list, data, author, author ? focus : null);
       });
     });
   }
