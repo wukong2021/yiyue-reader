@@ -1254,6 +1254,7 @@
   let annotationSyncing = false;
   let annotationNeedsFlush = false;
   let annotationRetryTimer = null;
+  let annotationAutoTimer = null;
   let annotationFailing = false;
   let activitySyncing = false;
   let activityNeedsFlush = false;
@@ -1284,6 +1285,7 @@
 
   function saveAnnotationStore() {
     writeJson(LS_ANNOTATIONS, getAnnotationStore());
+    if (!annotationSyncing) scheduleAnnotationAutoFlush();
   }
 
   function annotationChapterSha() {
@@ -2053,6 +2055,22 @@
     }
   }
 
+  function hasDirtyAnnotations() {
+    if (!state.auth || !state.auth.readerId) return false;
+    const store = getAnnotationStore();
+    return Object.values(store.files || {}).some((entry) =>
+      entry && entry.dirty && entry.readerId === state.auth.readerId);
+  }
+
+  function scheduleAnnotationAutoFlush(delay = 2000) {
+    if (!hasDirtyAnnotations()) return;
+    if (annotationAutoTimer) clearTimeout(annotationAutoTimer);
+    annotationAutoTimer = setTimeout(() => {
+      annotationAutoTimer = null;
+      flushAnnotations();
+    }, delay);
+  }
+
   async function flushAnnotations(options = {}) {
     if (!getFeedbackToken()) return;
     if (!state.auth || !state.auth.readerId) return;
@@ -2229,9 +2247,15 @@
     } else if (!annotationNeedsFlush) {
       annotationFailing = false;
     }
+    if (!hasDirtyAnnotations() && annotationAutoTimer) {
+      clearTimeout(annotationAutoTimer);
+      annotationAutoTimer = null;
+    }
     if (annotationNeedsFlush) {
       annotationNeedsFlush = false;
       flushAnnotations(options);
+    } else if (hasDirtyAnnotations() && !annotationAutoTimer && !annotationRetryTimer) {
+      scheduleAnnotationAutoFlush();
     }
   }
 
@@ -4489,6 +4513,10 @@
       flushAnnotations({ keepalive: true });
       flushActivity({ keepalive: true });
     });
+    window.addEventListener('pagehide', () => {
+      flushAnnotations({ keepalive: true });
+      flushActivity({ keepalive: true });
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden' && state.book && state.ttsSentences.length) {
         saveTtsPosition(ttsState.currentIndex);
@@ -4497,6 +4525,7 @@
       }
       if (document.visibilityState === 'visible') {
         setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
+        if (hasDirtyAnnotations()) scheduleAnnotationAutoFlush(500);
       }
     });
     window.addEventListener('focus', () => {
