@@ -1543,6 +1543,7 @@
 
   function closeAnnotationSheet() {
     els.annotationSheet.classList.add('is-hidden');
+    document.body.classList.remove('sheet-open');
     els.annotationSheetPanel.replaceChildren();
   }
 
@@ -1554,42 +1555,63 @@
     const currentComment = annotationCommentOf(existing);
     const panel = els.annotationSheetPanel;
     panel.replaceChildren();
+    const header = document.createElement('div');
+    header.className = 'annotation-sheet-head';
+    const heading = document.createElement('div');
+    heading.className = 'annotation-sheet-heading';
+    const kicker = document.createElement('div');
+    kicker.className = 'annotation-sheet-kicker';
+    kicker.textContent = '句子反馈';
     const title = document.createElement('h2');
     title.textContent = existing ? '修改这句话的反馈' : '这句话哪里不对？';
-    const sub = document.createElement('p');
-    sub.className = 'annotation-sheet-sub';
-    sub.textContent = '问题标签单选，也可以不选；还可以只写评语。';
+    heading.append(kicker, title);
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'annotation-sheet-close';
+    closeBtn.setAttribute('aria-label', '关闭反馈面板');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', closeAnnotationSheet);
+    header.append(heading, closeBtn);
+
+    const sentenceText = String((span && span.textContent) || '').trim();
+    const sentencePreview = sentenceText ? document.createElement('blockquote') : null;
+    if (sentencePreview) {
+      sentencePreview.className = 'annotation-sheet-sentence';
+      sentencePreview.textContent = sentenceText;
+    }
+
     const list = document.createElement('div');
     list.className = 'annotation-label-list';
+    const defaultHint = '选一个最贴切的问题，也可以不选。';
+    const selectedLabel = currentLabels[0] ? ANNOTATION_LABEL_MAP[currentLabels[0]] : null;
+    const hint = document.createElement('p');
+    hint.className = 'annotation-label-hint';
+    hint.setAttribute('aria-live', 'polite');
+    const setHint = (label) => {
+      if (label) hint.textContent = label.name + '：' + label.desc + '。';
+      else if (selectedLabel) hint.textContent = selectedLabel.name + '：' + selectedLabel.desc + '。';
+      else hint.textContent = defaultHint;
+    };
+    setHint(null);
     ANNOTATION_LABELS.forEach((label) => {
+      const selected = currentLabels[0] === label.id;
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'annotation-label-btn label-' + label.id + (currentLabels[0] === label.id ? ' selected' : '');
+      button.className = 'annotation-label-btn label-' + label.id + (selected ? ' selected' : '');
+      button.setAttribute('aria-pressed', selected ? 'true' : 'false');
       const name = document.createElement('span');
       name.textContent = label.name;
-      const desc = document.createElement('em');
-      desc.textContent = label.desc;
-      button.append(name, desc);
+      button.appendChild(name);
       button.addEventListener('click', () => {
         toggleAnnotationLabel(span, sentenceIndex, label.id);
       });
+      button.addEventListener('mouseenter', () => setHint(label));
+      button.addEventListener('mouseleave', () => setHint(null));
+      button.addEventListener('focus', () => setHint(label));
+      button.addEventListener('blur', () => setHint(null));
       list.appendChild(button);
     });
-    const guide = document.createElement('details');
-    guide.className = 'annotation-guide';
-    const guideSummary = document.createElement('summary');
-    guideSummary.textContent = '标签说明';
-    guide.appendChild(guideSummary);
-    const guideBody = document.createElement('div');
-    guideBody.className = 'annotation-guide-body';
-    ANNOTATION_LABELS.forEach((label) => {
-      const row = document.createElement('p');
-      const strong = document.createElement('strong');
-      strong.textContent = label.name;
-      row.append(strong, document.createTextNode('：' + label.desc + '。改稿时会按“' + label.dsh + '”处理。'));
-      guideBody.appendChild(row);
-    });
-    guide.appendChild(guideBody);
+    list.addEventListener('mouseleave', () => setHint(null));
     let authorStateRow = null;
     if (isAuthor()) {
       const unit = state.units[state.unitIndex];
@@ -1634,13 +1656,13 @@
       removeBtn.addEventListener('click', () => removeAnnotation(sentenceIndex));
       actions.appendChild(removeBtn);
     }
-    const tip = document.createElement('p');
-    tip.className = 'annotation-sheet-tip';
-    tip.textContent = '点空白处关闭';
-    panel.append(title, sub, list, guide);
+    panel.append(header);
+    if (sentencePreview) panel.appendChild(sentencePreview);
+    panel.append(list, hint);
     if (authorStateRow) panel.appendChild(authorStateRow);
-    panel.append(commentLabel, commentInput, actions, tip);
+    panel.append(commentLabel, commentInput, actions);
     els.annotationSheet.classList.remove('is-hidden');
+    document.body.classList.add('sheet-open');
   }
 
   function openChapterCommentSheet() {
@@ -1680,6 +1702,7 @@
     tip.textContent = '点空白处关闭';
     panel.append(title, sub, input, actions, tip);
     els.annotationSheet.classList.remove('is-hidden');
+    document.body.classList.add('sheet-open');
   }
 
   async function openChapterCommentWithVersionCheck() {
