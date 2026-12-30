@@ -242,8 +242,6 @@
     <span class="brand-title">梅笺<em>圈注回执</em></span>
   </div>
 
-  <h1>读者圈注</h1>
-
   <section class="card auth-card" id="authCard">
     <label for="tokenInput">回执查看凭证</label>
     <input id="tokenInput" type="password" autocomplete="off" placeholder="输入回执仓库的凭证">
@@ -291,7 +289,6 @@
         <div class="toolbar-grid">
           <label for="profileReader">读者<select id="profileReader"></select></label>
         </div>
-        <p class="hint">只读视图：查看这位读者跨书、跨版本的圈注、评语、标签偏好、采纳与贡献轨迹，不在这里修改。</p>
       </div>
       <div id="profileContent"></div>
     </section>
@@ -340,7 +337,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231c">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231d">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -2238,11 +2235,6 @@
       name.appendChild(authorBadge);
     }
     card.appendChild(name);
-    var idLine = document.createElement('p');
-    idLine.className = 'reader-id';
-    idLine.textContent = '匿名编号 ' + readerId + ' · 只读视图';
-    card.appendChild(idLine);
-
     var grid = document.createElement('div');
     grid.className = 'stat-grid';
     function addStat(label, value) {
@@ -2440,7 +2432,7 @@
     var readerCard = document.createElement('div');
     readerCard.className = 'card stat-section';
     var readerTitle = document.createElement('h3');
-    readerTitle.textContent = '读者贡献卡（不公开排名，按备注名排序）';
+    readerTitle.textContent = '读者贡献卡';
     readerCard.appendChild(readerTitle);
     var readerIds = Object.keys(s.readers).sort(function (a, b) {
       return remarkOf(a).localeCompare(remarkOf(b), 'zh-CN');
