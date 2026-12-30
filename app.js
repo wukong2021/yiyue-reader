@@ -1255,6 +1255,7 @@
   let annotationNeedsFlush = false;
   let annotationRetryTimer = null;
   let annotationAutoTimer = null;
+  let annotationCommentOpen = false;
   let annotationFailing = false;
   let activitySyncing = false;
   let activityNeedsFlush = false;
@@ -1444,6 +1445,24 @@
     applyAnnotationClasses();
   }
 
+  function clearOwnProblemLabels(span, sentenceIndex) {
+    const entry = getAnnotationEntry(false);
+    if (!entry || !Array.isArray(entry.annotations)) return;
+    const item = findAnnotation(entry, sentenceIndex);
+    if (!item || !annotationLabelsOf(item).length) return;
+    const now = new Date().toISOString();
+    item.labels = [];
+    item.chapterTitle = (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || item.chapterTitle || '';
+    item.chapterSha = annotationChapterSha();
+    if (!hasAnnotationContent(item)) {
+      entry.deleted = entry.deleted || {};
+      entry.deleted[String(item.subIndex) + '|' + String(Number(item.sentenceIndex))] = now;
+      const index = entry.annotations.indexOf(item);
+      if (index >= 0) entry.annotations.splice(index, 1);
+    }
+    markAnnotationDirty(entry, item, now);
+  }
+
   function toggleAnnotationLabel(span, sentenceIndex, labelId) {
     if (!state.book || !state.units.length) return;
     const label = ANNOTATION_LABEL_MAP[labelId];
@@ -1546,15 +1565,28 @@
   function closeAnnotationSheet() {
     els.annotationSheet.classList.add('is-hidden');
     document.body.classList.remove('sheet-open');
+    annotationCommentOpen = false;
     els.annotationSheetPanel.replaceChildren();
   }
 
   function openAnnotationSheet(span, sentenceIndex) {
     if (!state.book || !state.units.length) return;
+    if (els.annotationSheet.classList.contains('is-hidden')) annotationCommentOpen = false;
     const entry = getAnnotationEntry(false);
     const existing = findAnnotation(entry, sentenceIndex);
     const currentLabels = annotationLabelsOf(existing);
     const currentComment = annotationCommentOf(existing);
+    const author = isAuthor();
+    let settledNow = false;
+    let authorUnitPath = '';
+    let authorVersion = '';
+    if (author) {
+      const unit = state.units[state.unitIndex];
+      authorUnitPath = unit && unit.file ? unit.file.path : '';
+      authorVersion = unit && unit.file ? String(unit.file.sha || '').toLowerCase() : '';
+      settledNow = isAuthorSettledFor(state.book.title, authorUnitPath, authorVersion, state.subIndex, sentenceIndex);
+    }
+    const isSettledNow = () => author && isAuthorSettledFor(state.book.title, authorUnitPath, authorVersion, state.subIndex, sentenceIndex);
     const panel = els.annotationSheetPanel;
     panel.replaceChildren();
     const header = document.createElement('div');
@@ -1583,14 +1615,16 @@
     }
 
     const list = document.createElement('div');
-    list.className = 'annotation-label-list';
-    const defaultHint = '选一个最贴切的问题，也可以不选。';
+    list.className = 'annotation-label-list' + (author ? ' has-author-settled' : '');
+    const defaultHint = author ? '选一个问题，或标记「改法已定」；也可以都不选。' : '选一个最贴切的问题，也可以不选。';
     const selectedLabel = currentLabels[0] ? ANNOTATION_LABEL_MAP[currentLabels[0]] : null;
+    const settledLabel = { id: 'settled', name: '改法已定', desc: '作者专用，不计入读者贡献' };
     const hint = document.createElement('p');
     hint.className = 'annotation-label-hint';
     hint.setAttribute('aria-live', 'polite');
     const setHint = (label) => {
       if (label) hint.textContent = label.name + '：' + label.desc + '。';
+      else if (settledNow) hint.textContent = settledLabel.name + '：' + settledLabel.desc + '。';
       else if (selectedLabel) hint.textContent = selectedLabel.name + '：' + selectedLabel.desc + '。';
       else hint.textContent = defaultHint;
     };
@@ -1604,7 +1638,16 @@
       const name = document.createElement('span');
       name.textContent = label.name;
       button.appendChild(name);
-      button.addEventListener('click', () => {
+      button.addEventListener('click', async () => {
+        if (author && isSettledNow()) {
+          const itemNow = findAnnotation(getAnnotationEntry(false), sentenceIndex);
+          if (annotationLabelsOf(itemNow)[0] === label.id) {
+            toggleAnnotationLabel(span, sentenceIndex, label.id);
+            return;
+          }
+          const ok = await toggleAuthorSettled(span, sentenceIndex, { forceOff: true, silent: true, skipOpen: true });
+          if (!ok) { toast('改法已定没有取消，请稍后重试'); return; }
+        }
         toggleAnnotationLabel(span, sentenceIndex, label.id);
       });
       button.addEventListener('mouseenter', () => setHint(label));
@@ -1614,32 +1657,45 @@
       list.appendChild(button);
     });
     list.addEventListener('mouseleave', () => setHint(null));
-    let authorStateRow = null;
-    if (isAuthor()) {
-      const unit = state.units[state.unitIndex];
-      const unitPath = unit && unit.file ? unit.file.path : '';
-      const version = unit && unit.file ? String(unit.file.sha || '').toLowerCase() : '';
-      const settledNow = isAuthorSettledFor(state.book.title, unitPath, version, state.subIndex, sentenceIndex);
-      authorStateRow = document.createElement('div');
-      authorStateRow.className = 'author-state-toggle';
-      const stateLabel = document.createElement('span');
-      stateLabel.textContent = '作者状态：';
-      const stateBtn = document.createElement('button');
-      stateBtn.type = 'button';
-      stateBtn.className = 'btn' + (settledNow ? ' primary' : ' ghost');
-      stateBtn.textContent = settledNow ? '改法已定（点击取消）' : '标记改法已定';
-      stateBtn.addEventListener('click', () => toggleAuthorSettled(span, sentenceIndex));
-      const stateNote = document.createElement('span');
-      stateNote.className = 'author-state-note';
-      stateNote.textContent = '仅作者可见，不计入读者贡献';
-      authorStateRow.append(stateLabel, stateBtn, stateNote);
+    if (author) {
+      const settledBtn = document.createElement('button');
+      settledBtn.type = 'button';
+      settledBtn.className = 'annotation-label-btn label-settled annotation-label-btn-author' + (settledNow ? ' selected' : '');
+      settledBtn.setAttribute('aria-pressed', settledNow ? 'true' : 'false');
+      settledBtn.title = '作者专用，不计入读者贡献';
+      const settledName = document.createElement('span');
+      settledName.textContent = '改法已定';
+      settledBtn.appendChild(settledName);
+      settledBtn.addEventListener('click', async () => {
+        if (isSettledNow()) {
+          await toggleAuthorSettled(span, sentenceIndex);
+          return;
+        }
+        const ok = await toggleAuthorSettled(span, sentenceIndex, { forceOn: true, silent: true, skipOpen: true });
+        if (!ok) { toast('改法已定没有保存，请稍后重试'); return; }
+        clearOwnProblemLabels(span, sentenceIndex);
+        openAnnotationSheet(span, sentenceIndex);
+        toast('已标记改法已定');
+      });
+      settledBtn.addEventListener('mouseenter', () => setHint(settledLabel));
+      settledBtn.addEventListener('mouseleave', () => setHint(null));
+      settledBtn.addEventListener('focus', () => setHint(settledLabel));
+      settledBtn.addEventListener('blur', () => setHint(null));
+      list.appendChild(settledBtn);
     }
-    const commentLabel = document.createElement('label');
-    commentLabel.className = 'annotation-comment-label';
-    commentLabel.textContent = '句级评语（可选）';
+    const commentFold = document.createElement('details');
+    commentFold.className = 'annotation-comment-fold';
+    commentFold.open = annotationCommentOpen;
+    const commentSummary = document.createElement('summary');
+    commentSummary.textContent = currentComment ? '句级评语（已填写，点击展开）' : '写句级评语（选填）';
+    commentFold.appendChild(commentSummary);
+    commentFold.addEventListener('toggle', () => { annotationCommentOpen = commentFold.open; });
+    const commentBody = document.createElement('div');
+    commentBody.className = 'annotation-comment-fold-body';
     const commentInput = document.createElement('textarea');
     commentInput.className = 'annotation-comment-input';
     commentInput.rows = 3;
+    commentInput.setAttribute('aria-label', '句级评语（可选）');
     commentInput.placeholder = '具体说说哪里不对，例如：和上一章的时间对不上';
     commentInput.value = currentComment;
     const actions = document.createElement('div');
@@ -1650,19 +1706,20 @@
     saveBtn.textContent = '保存评语';
     saveBtn.addEventListener('click', () => setSentenceComment(span, sentenceIndex, commentInput.value));
     actions.appendChild(saveBtn);
+    commentBody.append(commentInput, actions);
+    commentFold.appendChild(commentBody);
+    let removeBtn = null;
     if (existing) {
-      const removeBtn = document.createElement('button');
+      removeBtn = document.createElement('button');
       removeBtn.type = 'button';
-      removeBtn.className = 'btn ghost';
+      removeBtn.className = 'annotation-remove-btn';
       removeBtn.textContent = '取消这句话的反馈';
       removeBtn.addEventListener('click', () => removeAnnotation(sentenceIndex));
-      actions.appendChild(removeBtn);
     }
     panel.append(header);
     if (sentencePreview) panel.appendChild(sentencePreview);
-    panel.append(list, hint);
-    if (authorStateRow) panel.appendChild(authorStateRow);
-    panel.append(commentLabel, commentInput, actions);
+    panel.append(list, hint, commentFold);
+    if (removeBtn) panel.appendChild(removeBtn);
     els.annotationSheet.classList.remove('is-hidden');
     document.body.classList.add('sheet-open');
   }
@@ -2744,14 +2801,14 @@
     return task;
   }
 
-  async function toggleAuthorSettled(span, sentenceIndex) {
-    if (!isAuthor() || !state.book || !state.units.length) return;
+  async function toggleAuthorSettled(span, sentenceIndex, options = {}) {
+    if (!isAuthor() || !state.book || !state.units.length) return false;
     const updated = await checkForChapterUpdate({ force: true, throttleMs: 0, allowSheetOpen: true });
-    if (updated) { closeAnnotationSheet(); return; }
+    if (updated) { closeAnnotationSheet(); return false; }
     const book = state.book;
     const unit = state.units[state.unitIndex];
     const chapter = state.unitChapters[state.subIndex];
-    if (!unit || !unit.file) return;
+    if (!unit || !unit.file) return false;
     const version = String(unit.file.sha || '').toLowerCase();
     const index = Number(sentenceIndex);
     const key = authorStateKey(book.title, unit.file.path, version, state.subIndex, index);
@@ -2760,8 +2817,10 @@
         const file = await fetchAuthorStatesFile();
         const items = file.items || {};
         const on = !!(items[key] && items[key].settled);
-        if (on) delete items[key];
-        else items[key] = {
+        if (options.forceOff && !on) return true;
+        if (options.forceOn && on) return true;
+        const willSettle = options.forceOff ? false : (options.forceOn ? true : !on);
+        if (willSettle) items[key] = {
           settled: true,
           status: 'pending',
           updatedAt: new Date().toISOString(),
@@ -2773,10 +2832,11 @@
           text: span ? (span.textContent || '') : '',
           chapterTitle: chapter ? chapter.title : ''
         };
+        else delete items[key];
         const res = await feedbackApi('/contents/author-states.json', {
           method: 'PUT',
           body: {
-            message: 'author-state: ' + (on ? 'clear' : 'settled') + ' ' + book.title + ' / ' + (unit.file.name || '') + ' / ' + index,
+            message: 'author-state: ' + (willSettle ? 'settled' : 'clear') + ' ' + book.title + ' / ' + (unit.file.name || '') + ' / ' + index,
             content: toBase64Utf8(JSON.stringify({ version: 1, items: items }, null, 2)),
             branch: 'main',
             ...(file.sha ? { sha: file.sha } : {})
@@ -2789,14 +2849,15 @@
         authorStateCache.sha = putData && putData.content ? putData.content.sha : null;
         authorStateCache.at = Date.now();
         applyAuthorStateClasses();
-        openAnnotationSheet(span, index);
-        toast(on ? '已取消改法已定' : '已标记改法已定');
-        return;
+        if (!options.skipOpen) openAnnotationSheet(span, index);
+        if (!options.silent) toast(willSettle ? '已标记改法已定' : '已取消改法已定');
+        return true;
       } catch (_) {
         // 冲突或网络失败时再试
       }
     }
-    toast('改法已定没有保存，请稍后重试');
+    if (!options.silent) toast('改法已定没有保存，请稍后重试');
+    return false;
   }
 
   function feedbackJsonFile(path) {

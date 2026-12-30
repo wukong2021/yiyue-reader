@@ -301,6 +301,9 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 }
 .annotation-sheet-sub{font-size:12.5px;line-height:1.6;color:var(--muted);margin:0 0 14px}
 .annotation-label-list{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+.annotation-label-list.has-author-settled{gap:6px}
+.annotation-label-list.has-author-settled .annotation-label-btn{flex:0 0 calc(16.666% - 5px);padding:8px 4px;gap:4px;font-size:13px}
+.annotation-label-list.has-author-settled .annotation-label-btn::before{width:5px;height:5px}
 .annotation-label-btn{
   position:relative;flex:0 0 calc(20% - 6.4px);min-height:44px;padding:8px 6px;
   display:flex;align-items:center;justify-content:center;gap:5px;
@@ -315,6 +318,8 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 .annotation-label-btn.label-repeat{--label-color:#3f6fa8}
 .annotation-label-btn.label-weak{--label-color:#3f8a60}
 .annotation-label-btn.label-settled{--label-color:#237f74}
+.annotation-label-btn.annotation-label-btn-author{border-style:dashed}
+.annotation-label-btn.annotation-label-btn-author.selected{border-style:solid}
 .annotation-label-btn:hover{background:color-mix(in srgb,var(--label-color) 8%,var(--card));border-color:color-mix(in srgb,var(--label-color) 55%,var(--line))}
 .annotation-label-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--label-color) 65%,transparent);outline-offset:2px}
 .annotation-label-btn.selected{
@@ -324,6 +329,19 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 }
 .annotation-label-btn.selected::after{content:'✓';position:absolute;top:4px;right:6px;font-size:10px;line-height:1;font-weight:800;color:var(--label-color)}
 .annotation-label-hint{min-height:1.6em;margin:10px 2px 0;font-size:12px;line-height:1.6;color:var(--muted)}
+.annotation-comment-fold{margin-top:14px;border:1px solid var(--line);border-radius:13px;background:color-mix(in srgb,var(--bg) 55%,var(--card));overflow:hidden}
+.annotation-comment-fold>summary{
+  list-style:none;cursor:pointer;padding:11px 13px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-size:12.5px;line-height:1.4;font-weight:600;color:var(--muted);user-select:none;
+}
+.annotation-comment-fold>summary::-webkit-details-marker{display:none}
+.annotation-comment-fold>summary::after{content:'▾';font-size:11px;opacity:.65;transition:transform .15s}
+.annotation-comment-fold[open]>summary::after{transform:rotate(180deg)}
+.annotation-comment-fold>summary:hover{color:var(--ink)}
+.annotation-comment-fold-body{padding:0 12px 12px}
+.annotation-comment-fold-body .annotation-comment-input{background:var(--card)}
+.annotation-remove-btn{display:block;margin:10px 2px 0 auto;padding:6px 4px;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;line-height:1.4;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.annotation-remove-btn:hover{color:var(--ink)}
 .annotation-comment-label{display:block;font-size:12.5px;color:var(--muted);margin:14px 0 6px}
 .annotation-comment-input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:13px;background:var(--bg);color:var(--ink);font:inherit;font-size:14px;line-height:1.7;padding:10px 12px;resize:vertical;transition:border-color .15s,box-shadow .15s}
 .annotation-comment-input:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 55%,var(--line));box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 12%,transparent)}
@@ -332,7 +350,8 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 .annotation-sheet-actions .btn.ghost{padding:10px 8px;font-size:12.5px}
 @media (max-width:560px){
   .annotation-label-list{justify-content:center}
-  .annotation-label-btn{flex:0 0 88px}
+  .annotation-label-btn,
+  .annotation-label-list.has-author-settled .annotation-label-btn{flex:0 0 88px}
 }
 @media (min-width:720px){
   .annotation-sheet{align-items:center;padding:24px}
