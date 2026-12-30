@@ -84,6 +84,15 @@
   .error { color: #b3402f; font-size: 13px; line-height: 1.7; margin-top: 12px; }
   .success { color: #237f74; font-size: 13px; line-height: 1.7; margin-top: 12px; }
   .hidden { display: none !important; }
+  .toast {
+    position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    transform: translate(-50%, 12px); max-width: min(88vw, 440px); z-index: 100;
+    padding: 10px 16px; border-radius: 999px; background: rgba(35,32,33,.95); color: #fff;
+    font-size: 13px; line-height: 1.5; text-align: center; pointer-events: none;
+    opacity: 0; transition: opacity .18s, transform .18s; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.is-error { background: #9f3a2f; }
   .loading { color: var(--muted); font-size: 13px; line-height: 1.8; }
   .reader-card { margin-top: 14px; padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 16px 44px rgba(70,30,40,.06); }
   .reader-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
@@ -103,6 +112,8 @@
     font-size: 11.5px; line-height: 1.75; word-break: break-all; color: var(--ink);
   }
   .credential-row button { flex: none; padding: 5px 9px; font-size: 11.5px; border-radius: 8px; }
+  .credential-row button.copied { color: #237f74; border-color: currentColor; }
+  .credential-row button.copy-failed { color: #b3402f; border-color: currentColor; }
   .credential-missing { font-size: 11.5px; line-height: 1.7; color: #b3402f; }
   .reader-empty { color: var(--muted); font-size: 13px; padding: 14px 2px 2px; line-height: 1.8; }
   .migrate-panel { margin-top: 12px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; background: var(--bg); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -200,9 +211,10 @@
     </div>
 
     <div id="list"></div>
-    <a class="back" href="./?v=20261230d">← 返回阅读器</a>
-  </section>
+    <a class="back" href="./?v=20261230e">← 返回阅读器</a>
+</section>
 </div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 (function () {
   'use strict';
@@ -224,6 +236,8 @@
   var list = $('list');
   var loadError = $('loadError');
   var banner = $('banner');
+  var toast = $('toast');
+  var toastTimer = 0;
   var loginBtn = $('loginBtn');
   var registerCard = $('registerCard');
   var regError = $('regError');
@@ -356,17 +370,28 @@
     try {
       var area = document.createElement('textarea');
       area.value = text;
-      area.setAttribute('readonly', '');
       area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      area.style.top = '0';
       area.style.opacity = '0';
       document.body.appendChild(area);
+      area.focus();
       area.select();
+      try { area.setSelectionRange(0, area.value.length); } catch (_) {}
       var ok = document.execCommand('copy');
       area.remove();
       return ok;
     } catch (_) {
       return false;
     }
+  }
+  function showToast(message, isError) {
+    if (!toast) return;
+    toast.textContent = message || '';
+    toast.classList.toggle('is-error', Boolean(isError));
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove('show'); }, 2800);
   }
   function remarkOf(readerId) {
     var record = state.registry.readers[readerId];
@@ -541,7 +566,25 @@
         });
         copy.addEventListener('click', function () {
           copyText(value).then(function (ok) {
-            flash(ok ? label + '已复制。' : label + '复制失败，请点“显示”后手动复制。', !ok);
+            if (ok) {
+              copy.textContent = '已复制';
+              copy.classList.add('copied');
+              copy.classList.remove('copy-failed');
+              showToast(label + '已复制');
+            } else {
+              visible = true;
+              code.textContent = value;
+              toggle.textContent = '隐藏';
+              copy.textContent = '复制失败';
+              copy.classList.add('copy-failed');
+              copy.classList.remove('copied');
+              showToast(label + '复制失败，已显示凭证，请手动复制。', true);
+            }
+            clearTimeout(copy._resetTimer);
+            copy._resetTimer = setTimeout(function () {
+              copy.textContent = '复制';
+              copy.classList.remove('copied', 'copy-failed');
+            }, 2200);
           });
         });
       }
