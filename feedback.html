@@ -276,10 +276,10 @@
       <div class="error hidden" id="loadError"></div>
       <div class="success hidden" id="banner"></div>
       <div class="tabs" role="tablist" aria-label="圈注视图">
-        <button type="button" class="tab-btn active" id="tabReview" role="tab" aria-selected="true">按书审阅</button>
+        <button type="button" class="tab-btn active" id="tabStats" role="tab" aria-selected="true">数据看板</button>
+        <button type="button" class="tab-btn" id="tabReview" role="tab" aria-selected="false">按书籍</button>
         <button type="button" class="tab-btn" id="tabReaders" role="tab" aria-selected="false">按读者</button>
-        <button type="button" class="tab-btn" id="tabManage" role="tab" aria-selected="false">读者管理</button>
-        <button type="button" class="tab-btn" id="tabStats" role="tab" aria-selected="false">统计大屏</button>
+        <button type="button" class="tab-btn" id="tabManage" role="tab" aria-selected="false">读者团</button>
       </div>
     </div>
 
@@ -359,7 +359,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231r">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231s">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -426,7 +426,7 @@
     authorStatesSha: null,
     activity: { version: 1, readers: {} },
     groups: [],
-    activeTab: 'review',
+    activeTab: 'stats',
     profileReaderId: '',
     expandedChapters: {},
     selectedChapters: {},
@@ -465,7 +465,7 @@
     state.authorStatesSha = null;
     state.activity = { version: 1, readers: {} };
     state.groups = [];
-    state.activeTab = 'review';
+    state.activeTab = 'stats';
     state.profileReaderId = '';
     state.expandedChapters = {};
     state.selectedChapters = {};
@@ -1154,7 +1154,7 @@
       var empty = document.createElement('p');
       empty.className = 'reader-empty';
       empty.textContent = historyNoteCount > 0
-        ? '当前版本没有圈注；历史版本有 ' + historyNoteCount + ' 处，可在“按书审阅”页签中查看。'
+        ? '当前版本没有圈注；历史版本有 ' + historyNoteCount + ' 处，可在“按书籍”页签中查看。'
         : '还没有圈注。';
       card.appendChild(empty);
     } else {
@@ -3063,7 +3063,7 @@
 
   function setActiveTab(tab, options) {
     var allowed = { review: true, readers: true, manage: true, stats: true };
-    var next = allowed[tab] ? tab : 'review';
+    var next = allowed[tab] ? tab : 'stats';
     state.activeTab = next;
     reviewPanel.classList.toggle('hidden', next !== 'review');
     profilePanel.classList.toggle('hidden', next !== 'readers');
@@ -3085,7 +3085,7 @@
 
   function tabFromHash() {
     var hash = String(location.hash || '').replace(/^#/, '');
-    return ['review', 'readers', 'manage', 'stats'].indexOf(hash) >= 0 ? hash : 'review';
+    return ['review', 'readers', 'manage', 'stats'].indexOf(hash) >= 0 ? hash : 'stats';
   }
 
   function render() {
