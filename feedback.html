@@ -29,7 +29,13 @@
     font-family: "Noto Serif SC", "Songti SC", STSong, "SimSun", system-ui, -apple-system, "Segoe UI", sans-serif;
   }
   .wrap { width: min(760px, 100%); margin: 0 auto; padding: 28px 18px 64px; }
-  .brand { display: flex; align-items: center; gap: 11px; margin-bottom: 26px; }
+  .brand { display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap; margin-bottom: 26px; }
+  .brand-main { display: flex; align-items: center; gap: 11px; flex: none; }
+  .topbar-side { display: flex; align-items: center; justify-content: flex-end; gap: 10px 18px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+  .topbar-kpis { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .topbar-kpi { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--card) 75%, transparent); color: var(--muted); font-size: 11.5px; line-height: 1.2; white-space: nowrap; }
+  .topbar-kpi strong { color: var(--accent); font-size: 15px; font-weight: 700; line-height: 1; }
+  .topbar-actions { display: flex; align-items: center; gap: 14px; }
   .mark {
     width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
     background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 20px;
@@ -141,10 +147,8 @@
   .disabled-readers { margin-top: 14px; }
   .disabled-readers summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 10px 4px; }
   .disabled-readers .reader-card { opacity: .78; }
-  .back { display: inline-block; margin-top: 22px; color: var(--muted); font-size: 12px; text-decoration: none; }
+  .back { display: inline-block; color: var(--muted); font-size: 12px; text-decoration: none; }
   .back:hover { color: var(--ink); }
-  .footer-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 22px; }
-  .footer-links .back { margin-top: 0; }
   .footer-btn { border: 0; background: transparent; padding: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
   .footer-btn:hover { color: var(--ink); }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -239,6 +243,8 @@
   @media (prefers-reduced-motion: reduce) { .boot-loader-spinner { animation: none; } }
   @media (max-width: 520px) {
     .wrap { padding: 20px 14px 48px; }
+    .brand { margin-bottom: 18px; }
+    .topbar-side { justify-content: flex-start; gap: 8px 12px; }
     h1 { font-size: 22px; }
     .card { padding: 16px; border-radius: 15px; }
     .file-card { padding: 16px 14px 4px; }
@@ -259,9 +265,22 @@
   </div>
 </div>
 <div class="wrap">
-  <div class="brand">
-    <span class="mark">梅</span>
-    <span class="brand-title">梅笺<em>圈注回执</em></span>
+  <div class="brand topbar">
+    <div class="brand-main">
+      <span class="mark">梅</span>
+      <span class="brand-title">梅笺<em>圈注回执</em></span>
+    </div>
+    <div class="topbar-side hidden" id="topbarSide">
+      <div class="topbar-kpis">
+        <div class="topbar-kpi" title="今日打开过章节的读者人数（不含作者）"><span>今日阅读</span><strong id="kpiTodayRead">0</strong></div>
+        <div class="topbar-kpi" title="今日新增或更新的读者意见数（不含改法已定）"><span>今日意见</span><strong id="kpiTodayNotes">0</strong></div>
+        <div class="topbar-kpi" title="当前待处理意见数（含待处理改法已定）"><span>待处理意见</span><strong id="kpiPending">0</strong></div>
+      </div>
+      <div class="topbar-actions">
+        <a class="back" href="./?v=20261231v">← 返回阅读器</a>
+        <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
+      </div>
+    </div>
   </div>
 
   <section class="card auth-card hidden" id="authCard">
@@ -358,10 +377,6 @@
     <section id="statsPanel" class="hidden">
       <div id="statsContent"></div>
     </section>
-    <div class="footer-links">
-      <a class="back" href="./?v=20261231u">← 返回阅读器</a>
-      <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
-    </div>
 </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -482,6 +497,7 @@
     $('regReadToken').value = '';
     $('regFeedbackToken').value = '';
     content.classList.add('hidden');
+    $('topbarSide').classList.add('hidden');
     authCard.classList.remove('hidden');
     authError.textContent = message || '';
     authError.classList.toggle('hidden', !message);
@@ -863,6 +879,7 @@
 
   async function loadAll() {
     loadError.classList.add('hidden');
+    $('topbarSide').classList.add('hidden');
     summary.textContent = '正在读取…';
     list.replaceChildren();
     reviewList.replaceChildren();
@@ -2545,6 +2562,29 @@
     return summary;
   }
 
+  function isSameLocalDay(value, ref) {
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return false;
+    var base = ref || new Date();
+    return d.getFullYear() === base.getFullYear() && d.getMonth() === base.getMonth() && d.getDate() === base.getDate();
+  }
+
+  function updateHeaderStats() {
+    var side = $('topbarSide');
+    if (!side) return;
+    var list = buildAllContributions();
+    var s = summarizeList(list);
+    var todayNotes = 0;
+    list.forEach(function (item) {
+      if (!item.authorState && isSameLocalDay(item.updatedAt)) todayNotes++;
+    });
+    var act = activitySummary();
+    $('kpiTodayRead').textContent = String(act.todayRead);
+    $('kpiTodayNotes').textContent = String(todayNotes);
+    $('kpiPending').textContent = String(s.status.pending);
+    side.classList.remove('hidden');
+  }
+
   function renderProfile() {
     if (!profileReader) return;
     var list = buildAllContributions();
@@ -3158,6 +3198,7 @@
     renderProfile();
     renderStats();
     setActiveTab(state.activeTab, { skipHash: true });
+    updateHeaderStats();
   }
 
   function openMigratePanel(card, readerId) {
