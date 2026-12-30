@@ -816,9 +816,11 @@
   async function openBookUnit(title, unitIndex, options = {}) {
     const book = state.books.find((b) => b.title === title);
     if (!book) return;
-    flushAnnotations();
     closeAnnotationSheet();
     ttsStop();
+    if (state.book && state.units.length) {
+      await checkForChapterUpdate({ throttleMs: 3000, allowSheetOpen: false });
+    }
     if (state.book !== book || !state.units.length) {
       state.book = book;
       state.units = bookUnits(book);
@@ -839,9 +841,12 @@
       const target = options.toLast ? chapters.length - 1 : (Number(options.subIndex) || 0);
       state.subIndex = Math.max(0, Math.min(chapters.length - 1, target));
       els.metaSource.textContent = 'GitHub 私有仓库';
+      await checkForChapterUpdate({ force: true, throttleMs: 0, allowSheetOpen: false });
+      if (requestId !== state.requestId) return;
       showReader();
       renderCurrent(false);
       loadAnnotationsForUnit(book, unit);
+      flushAnnotations();
       if (isAuthor()) {
         ensureAuthorStates(false).then(() => { if (state.book === book) applyAuthorStateClasses(); });
       }
@@ -1230,6 +1235,8 @@
   let suppressSentenceClickUntil = 0;
   let annotationSyncing = false;
   let annotationNeedsFlush = false;
+  let annotationRetryTimer = null;
+  let annotationFailing = false;
 
   function getFeedbackToken() {
     if (state.auth && state.auth.feedbackToken) return state.auth.feedbackToken;
@@ -1314,9 +1321,14 @@
     const item = Object.assign({}, raw);
     item.labels = annotationLabelsOf(raw);
     item.comment = annotationCommentOf(raw);
+    item.synced = true;
     delete item.labelId;
     delete item.label;
     return item;
+  }
+
+  function annotationKeyOf(item) {
+    return String(Number(item.subIndex) || 0) + '|' + String(Number(item.sentenceIndex) || 0);
   }
 
   function applyAnnotationClasses() {
@@ -1345,7 +1357,7 @@
         tag.title = comment ? '评语：' + comment : '点击修改或取消反馈';
         tag.addEventListener('click', (event) => {
           event.stopPropagation();
-          openAnnotationSheet(span, Number(item.sentenceIndex));
+          openSheetWithVersionCheck(span, Number(item.sentenceIndex));
         });
         span.insertAdjacentElement('afterend', tag);
       }
@@ -1367,6 +1379,8 @@
     if (index < 0) return;
     entry.annotations.splice(index, 1);
     entry.updatedAt = new Date().toISOString();
+    entry.deleted = entry.deleted || {};
+    entry.deleted[String(state.subIndex) + '|' + String(Number(sentenceIndex))] = entry.updatedAt;
     entry.dirty = true;
     saveAnnotationStore();
     applyAnnotationClasses();
@@ -1380,6 +1394,7 @@
     if (item) return item;
     const now = new Date().toISOString();
     const chapter = state.unitChapters[state.subIndex];
+    if (entry.deleted) delete entry.deleted[String(state.subIndex) + '|' + String(Number(sentenceIndex))];
     item = {
       subIndex: state.subIndex,
       sentenceIndex: Number(sentenceIndex),
@@ -1389,7 +1404,8 @@
       chapterTitle: chapter ? chapter.title : '',
       chapterSha: annotationChapterSha(),
       markedAt: now,
-      updatedAt: now
+      updatedAt: now,
+      synced: false
     };
     entry.annotations.push(item);
     return item;
@@ -1397,6 +1413,7 @@
 
   function markAnnotationDirty(entry, item, now) {
     item.updatedAt = now;
+    item.synced = false;
     entry.updatedAt = now;
     entry.dirty = true;
     saveAnnotationStore();
@@ -1474,14 +1491,17 @@
     if (!entry) return;
     const now = new Date().toISOString();
     if (value) {
+      delete entry.chapterCommentDeletedAt;
       entry.chapterComment = {
         text: value,
         chapterTitle: (state.unitChapters[state.subIndex] && state.unitChapters[state.subIndex].title) || '',
         chapterSha: annotationChapterSha(),
-        updatedAt: now
+        updatedAt: now,
+        synced: false
       };
     } else {
       delete entry.chapterComment;
+      entry.chapterCommentDeletedAt = now;
     }
     entry.updatedAt = now;
     entry.dirty = true;
@@ -1640,6 +1660,12 @@
     els.annotationSheet.classList.remove('is-hidden');
   }
 
+  async function openChapterCommentWithVersionCheck() {
+    const updated = await checkForChapterUpdate({ force: true, throttleMs: 5000, allowSheetOpen: false });
+    if (updated) return;
+    openChapterCommentSheet();
+  }
+
   function attachLongPress(span) {
     let timer = null;
     let startX = 0;
@@ -1660,7 +1686,7 @@
         timer = null;
         longPressed = true;
         suppressSentenceClickUntil = Date.now() + 500;
-        openAnnotationSheet(span, Number(span.dataset.ttsIndex));
+        openSheetWithVersionCheck(span, Number(span.dataset.ttsIndex));
       }, 550);
     });
     span.addEventListener('pointermove', (event) => {
@@ -1685,7 +1711,7 @@
       cancel();
       longPressed = false;
       suppressSentenceClickUntil = Date.now() + 400;
-      openAnnotationSheet(span, Number(span.dataset.ttsIndex));
+      openSheetWithVersionCheck(span, Number(span.dataset.ttsIndex));
     });
   }
 
@@ -1772,22 +1798,84 @@
     const store = getAnnotationStore();
     const entries = Object.values(store.files).filter((entry) =>
       entry && entry.dirty && entry.readerId === state.auth.readerId);
+    let failed = 0;
     for (const entry of entries) {
-      try {
-        const path = feedbackPathForEntry(entry);
-        if (!path) continue;
-        const encoded = path.split('/').map(encodeURIComponent).join('/');
-        const getRes = await feedbackApi('/contents/' + encoded + '?ref=main', { keepalive: options.keepalive });
-        let sha = null;
-        if (getRes.status === 200) {
-          const data = await getRes.json();
-          sha = data.sha;
-        } else if (getRes.status !== 404) {
-          throw new Error('feedback read failed ' + getRes.status);
-        }
-        const annotations = (Array.isArray(entry.annotations) ? entry.annotations : [])
-          .filter(hasAnnotationContent)
-          .map((item) => ({
+      let success = false;
+      for (let attempt = 0; attempt < 3 && !success; attempt++) {
+        try {
+          const snapshot = JSON.stringify({
+            annotations: entry.annotations || [],
+            chapterComment: entry.chapterComment || null,
+            deleted: entry.deleted || null,
+            chapterCommentDeletedAt: entry.chapterCommentDeletedAt || null
+          });
+          const path = feedbackPathForEntry(entry);
+          if (!path) break;
+          const encoded = path.split('/').map(encodeURIComponent).join('/');
+          const getRes = await feedbackApi('/contents/' + encoded + '?ref=main', { keepalive: options.keepalive });
+          let sha = null;
+          let remoteAnnotations = [];
+          let remoteChapterComment = null;
+          if (getRes.status === 200) {
+            const data = await getRes.json();
+            sha = data.sha;
+            let remotePayload = null;
+            try { remotePayload = JSON.parse(base64ToUtf8(data.content)); } catch (_) { remotePayload = null; }
+            if (remotePayload) {
+              remoteAnnotations = (Array.isArray(remotePayload.annotations) ? remotePayload.annotations : [])
+                .map(normalizeCloudAnnotation).filter(hasAnnotationContent);
+              remoteChapterComment = chapterCommentOf({ chapterComment: remotePayload.chapterComment });
+              if (remoteChapterComment) remoteChapterComment.synced = true;
+            }
+          } else if (getRes.status !== 404) {
+            throw new Error('feedback read failed ' + getRes.status);
+          }
+          const localAnnotations = (Array.isArray(entry.annotations) ? entry.annotations : []).filter(hasAnnotationContent);
+          const localMap = new Map();
+          localAnnotations.forEach((item) => { localMap.set(annotationKeyOf(item), item); });
+          const remoteMap = new Map();
+          remoteAnnotations.forEach((item) => { remoteMap.set(annotationKeyOf(item), item); });
+          const mergedMap = new Map();
+          remoteMap.forEach((remoteItem, key) => {
+            if (localMap.has(key)) return;
+            const deletedAt = entry.deleted && entry.deleted[key];
+            const remoteTime = Date.parse(remoteItem.updatedAt || remoteItem.markedAt || '') || 0;
+            if (deletedAt && Date.parse(deletedAt) >= remoteTime) return;
+            mergedMap.set(key, remoteItem);
+          });
+          localMap.forEach((localItem, key) => {
+            const remoteItem = remoteMap.get(key);
+            const deletedAt = entry.deleted && entry.deleted[key];
+            if (!remoteItem) { mergedMap.set(key, localItem); return; }
+            const localTime = Date.parse(localItem.updatedAt || localItem.markedAt || '') || 0;
+            const remoteTime = Date.parse(remoteItem.updatedAt || remoteItem.markedAt || '') || 0;
+            if (deletedAt && Date.parse(deletedAt) >= remoteTime) {
+              mergedMap.delete(key);
+              return;
+            }
+            if (localTime > remoteTime || (localTime === remoteTime && localItem.synced === false)) {
+              mergedMap.set(key, localItem);
+            } else {
+              mergedMap.set(key, remoteItem);
+            }
+          });
+          const mergedAnnotations = Array.from(mergedMap.values()).sort((a, b) =>
+            (Number(a.subIndex) - Number(b.subIndex)) || (Number(a.sentenceIndex) - Number(b.sentenceIndex)));
+          const localCC = chapterCommentOf(entry);
+          let mergedCC = null;
+          if (localCC && remoteChapterComment) {
+            const localTime = Date.parse(localCC.updatedAt || '') || 0;
+            const remoteTime = Date.parse(remoteChapterComment.updatedAt || '') || 0;
+            mergedCC = (localTime > remoteTime || (localTime === remoteTime && localCC.synced === false))
+              ? localCC : remoteChapterComment;
+          } else if (localCC) {
+            mergedCC = localCC;
+          } else if (remoteChapterComment) {
+            const remoteTime = Date.parse(remoteChapterComment.updatedAt || '') || 0;
+            const deletedAt = entry.chapterCommentDeletedAt ? Date.parse(entry.chapterCommentDeletedAt) : 0;
+            if (!deletedAt || deletedAt < remoteTime) mergedCC = remoteChapterComment;
+          }
+          const annotations = mergedAnnotations.map((item) => ({
             subIndex: item.subIndex,
             sentenceIndex: item.sentenceIndex,
             text: item.text,
@@ -1798,47 +1886,82 @@
             markedAt: item.markedAt,
             updatedAt: item.updatedAt || item.markedAt
           }));
-        const chapterComment = chapterCommentOf(entry);
-        if (annotations.length === 0 && !chapterComment) {
-          if (sha) {
-            const delRes = await feedbackApi('/contents/' + encoded, {
-              method: 'DELETE',
-              body: { message: 'annotation: clear ' + entry.book + ' / ' + entry.chapterFile, sha, branch: 'main' },
-              keepalive: options.keepalive
-            });
-            if (!delRes.ok) throw new Error('feedback delete failed ' + delRes.status);
+          const chapterComment = chapterCommentOf({ chapterComment: mergedCC });
+          if (annotations.length === 0 && !chapterComment) {
+            if (sha) {
+              const delRes = await feedbackApi('/contents/' + encoded, {
+                method: 'DELETE',
+                body: { message: 'annotation: clear ' + entry.book + ' / ' + entry.chapterFile, sha, branch: 'main' },
+                keepalive: options.keepalive
+              });
+              if (!delRes.ok) throw new Error('feedback delete failed ' + delRes.status);
+            }
+          } else {
+            const titleValues = annotations.map((item) => String(item.chapterTitle || '').trim());
+            if (chapterComment && chapterComment.chapterTitle) titleValues.push(String(chapterComment.chapterTitle).trim());
+            const chapterTitles = Array.from(new Set(titleValues.filter(Boolean)));
+            const payload = {
+              version: 4,
+              readerId: entry.readerId,
+              book: entry.book,
+              chapterFile: entry.chapterFile,
+              chapterTitle: chapterTitles.length === 1 ? chapterTitles[0] : '',
+              chapterPath: entry.chapterPath,
+              chapterSha: entry.chapterSha || '',
+              annotations: annotations,
+              chapterComment: chapterComment || null,
+              updatedAt: new Date().toISOString()
+            };
+            const body = {
+              message: 'annotation: ' + entry.book + ' / ' + entry.chapterFile,
+              content: toBase64Utf8(JSON.stringify(payload, null, 2)),
+              branch: 'main'
+            };
+            if (sha) body.sha = sha;
+            const putRes = await feedbackApi('/contents/' + encoded, { method: 'PUT', body, keepalive: options.keepalive });
+            if (!putRes.ok) throw new Error('feedback write failed ' + putRes.status);
           }
-        } else {
-          const titleValues = annotations.map((item) => String(item.chapterTitle || '').trim());
-          if (chapterComment && chapterComment.chapterTitle) titleValues.push(String(chapterComment.chapterTitle).trim());
-          const chapterTitles = Array.from(new Set(titleValues.filter(Boolean)));
-          const payload = {
-            version: 4,
-            readerId: entry.readerId,
-            book: entry.book,
-            chapterFile: entry.chapterFile,
-            chapterTitle: chapterTitles.length === 1 ? chapterTitles[0] : '',
-            chapterPath: entry.chapterPath,
-            chapterSha: entry.chapterSha || '',
-            annotations: annotations,
-            chapterComment: chapterComment || null,
-            updatedAt: entry.updatedAt
-          };
-          const body = {
-            message: 'annotation: ' + entry.book + ' / ' + entry.chapterFile,
-            content: toBase64Utf8(JSON.stringify(payload, null, 2)),
-            branch: 'main'
-          };
-          if (sha) body.sha = sha;
-          const putRes = await feedbackApi('/contents/' + encoded, { method: 'PUT', body, keepalive: options.keepalive });
-          if (!putRes.ok) throw new Error('feedback write failed ' + putRes.status);
+          const currentSnapshot = JSON.stringify({
+            annotations: entry.annotations || [],
+            chapterComment: entry.chapterComment || null,
+            deleted: entry.deleted || null,
+            chapterCommentDeletedAt: entry.chapterCommentDeletedAt || null
+          });
+          if (currentSnapshot !== snapshot) {
+            // 上传期间本地又改过：保留这些新修改，稍后重新合并上传。
+            annotationNeedsFlush = true;
+          } else {
+            entry.annotations = mergedAnnotations.map((item) => Object.assign({}, item, { synced: true }));
+            if (mergedCC) entry.chapterComment = Object.assign({}, mergedCC, { synced: true });
+            else delete entry.chapterComment;
+            entry.updatedAt = new Date().toISOString();
+            entry.dirty = false;
+            entry.lastSyncedAt = new Date().toISOString();
+            if (entry.deleted) delete entry.deleted;
+            delete entry.chapterCommentDeletedAt;
+            saveAnnotationStore();
+          }
+          success = true;
+        } catch (_) {
+          if (attempt === 2) failed++;
         }
-        entry.dirty = false;
-        entry.lastSyncedAt = new Date().toISOString();
-        saveAnnotationStore();
-      } catch (_) {}
+      }
     }
     annotationSyncing = false;
+    if (failed) {
+      if (!annotationFailing) {
+        annotationFailing = true;
+        try { toast('部分圈注尚未同步，稍后会自动重试'); } catch (_) {}
+      }
+      if (!annotationRetryTimer) {
+        annotationRetryTimer = setTimeout(() => {
+          annotationRetryTimer = null;
+          flushAnnotations();
+        }, 20000);
+      }
+    } else if (!annotationNeedsFlush) {
+      annotationFailing = false;
+    }
     if (annotationNeedsFlush) {
       annotationNeedsFlush = false;
       flushAnnotations(options);
@@ -1901,12 +2024,38 @@
       if (!payload || !Array.isArray(payload.annotations)) return;
       const payloadAnnotations = payload.annotations.map(normalizeCloudAnnotation).filter(hasAnnotationContent);
       const payloadChapterComment = chapterCommentOf({ chapterComment: payload.chapterComment });
+      if (payloadChapterComment) payloadChapterComment.synced = true;
       const store = getAnnotationStore();
       const current = store.files[key];
       if (current && current.dirty) {
-        current.annotations = mergeAnnotationLists(payloadAnnotations, current.annotations);
+        const filteredPayload = payloadAnnotations.filter((item) => {
+          const deletedAt = current.deleted && current.deleted[annotationKeyOf(item)];
+          if (!deletedAt) return true;
+          const remoteTime = Date.parse(item.updatedAt || item.markedAt || '') || 0;
+          return Date.parse(deletedAt) < remoteTime;
+        });
+        const merged = mergeAnnotationLists(filteredPayload, current.annotations);
+        const remoteMap = {};
+        filteredPayload.forEach((item) => {
+          remoteMap[annotationKeyOf(item)] = item;
+        });
+        merged.forEach((item) => {
+          if (item.synced !== undefined) return;
+          const remote = remoteMap[String(item.subIndex) + '|' + String(item.sentenceIndex)];
+          if (!remote) { item.synced = false; return; }
+          const ta = Date.parse(item.updatedAt || item.markedAt || '') || 0;
+          const tb = Date.parse(remote.updatedAt || remote.markedAt || '') || 0;
+          item.synced = ta > tb ? false : true;
+        });
+        current.annotations = merged;
         current.chapterSha = chapterSha || current.chapterSha || '';
-        current.chapterComment = mergeChapterComment(current.chapterComment, payloadChapterComment);
+        let mergedComment = mergeChapterComment(current.chapterComment, payloadChapterComment);
+        if (!current.chapterComment && current.chapterCommentDeletedAt && mergedComment) {
+          const deletedTime = Date.parse(current.chapterCommentDeletedAt) || 0;
+          const remoteTime = Date.parse(mergedComment.updatedAt || '') || 0;
+          if (deletedTime >= remoteTime) mergedComment = null;
+        }
+        current.chapterComment = mergedComment;
         current.dirty = true;
         current.updatedAt = new Date().toISOString();
       } else {
@@ -1930,6 +2079,285 @@
     } finally {
       annotationHydrating.delete(key);
     }
+  }
+
+  /* ---------- 章节版本更新：未同步圈注保守迁移 ---------- */
+  const chapterUpdateState = { lastAt: 0, busy: null };
+
+  function normalizedSentenceText(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function buildSentenceCatalog(chapters) {
+    const catalog = new Map();
+    (chapters || []).forEach((chapter, subIndex) => {
+      let sentenceIndex = 0;
+      String(chapter.text || '').split(/\n+/).forEach((part) => {
+        const line = part.trim();
+        if (!line) return;
+        for (const sentence of splitSentences(line)) {
+          const key = normalizedSentenceText(sentence);
+          if (!key) continue;
+          const list = catalog.get(key) || [];
+          list.push({ subIndex, sentenceIndex, text: sentence, chapterTitle: chapter.title || '' });
+          catalog.set(key, list);
+          sentenceIndex++;
+        }
+      });
+    });
+    return catalog;
+  }
+
+  function migrateUnsyncedAnnotationsToNewVersion(book, oldUnit, oldSha, newUnit, newChapters) {
+    const result = { migrated: 0, retained: 0, commentMigrated: false, commentRetained: false };
+    if (!state.auth || !state.auth.readerId) return result;
+    const readerId = state.auth.readerId;
+    const store = getAnnotationStore();
+    const oldKey = [readerId, book.title, oldUnit.file.path, oldSha || 'nogit'].join('|');
+    const newSha = String(newUnit.file.sha || '');
+    const newKey = [readerId, book.title, newUnit.file.path, newSha || 'nogit'].join('|');
+    const oldEntry = store.files[oldKey];
+    if (!oldEntry) return result;
+    const catalog = buildSentenceCatalog(newChapters);
+    const migrated = [];
+    const remaining = [];
+    (oldEntry.annotations || []).forEach((item) => {
+      if (item.synced === false) {
+        const candidates = catalog.get(normalizedSentenceText(item.text)) || [];
+        if (candidates.length === 1) {
+          const target = candidates[0];
+          migrated.push(Object.assign({}, item, {
+            subIndex: target.subIndex,
+            sentenceIndex: target.sentenceIndex,
+            text: target.text,
+            chapterTitle: target.chapterTitle,
+            chapterSha: newSha,
+            synced: false
+          }));
+          return;
+        }
+        result.retained++;
+      }
+      remaining.push(item);
+    });
+    let migratedComment = null;
+    if (oldEntry.chapterComment && oldEntry.chapterComment.synced === false) {
+      const oldTitle = String(oldEntry.chapterComment.chapterTitle || '').trim();
+      const titleMatches = (newChapters || []).filter((chapter) => String(chapter.title || '').trim() === oldTitle);
+      const candidates = titleMatches.length ? titleMatches : ((newChapters || []).length === 1 ? newChapters : []);
+      if (candidates.length === 1) {
+        migratedComment = Object.assign({}, oldEntry.chapterComment, {
+          chapterTitle: candidates[0].title || oldTitle,
+          chapterSha: newSha,
+          updatedAt: oldEntry.chapterComment.updatedAt || new Date().toISOString(),
+          synced: false
+        });
+        result.commentMigrated = true;
+      } else {
+        result.commentRetained = true;
+      }
+    }
+    if (!migrated.length && !migratedComment) return result;
+    const now = new Date().toISOString();
+    let newEntry = store.files[newKey];
+    if (!newEntry) {
+      newEntry = {
+        readerId,
+        book: book.title,
+        chapterFile: newUnit.file.name,
+        chapterPath: newUnit.file.path,
+        chapterSha: newSha,
+        annotations: [],
+        chapterComment: null,
+        updatedAt: now,
+        dirty: true
+      };
+      store.files[newKey] = newEntry;
+    }
+    if (!Array.isArray(newEntry.annotations)) newEntry.annotations = [];
+    migrated.forEach((item) => {
+      const key = annotationKeyOf(item);
+      if (newEntry.deleted) delete newEntry.deleted[key];
+      const existing = newEntry.annotations.find((old) => annotationKeyOf(old) === key);
+      if (existing) {
+        const labels = Array.from(new Set(annotationLabelsOf(existing).concat(annotationLabelsOf(item))));
+        const existingTime = Date.parse(existing.updatedAt || existing.markedAt || '') || 0;
+        const itemTime = Date.parse(item.updatedAt || item.markedAt || '') || 0;
+        existing.labels = labels;
+        if (itemTime >= existingTime) existing.comment = annotationCommentOf(item);
+        if (item.markedAt && (!existing.markedAt || String(item.markedAt) < String(existing.markedAt))) existing.markedAt = item.markedAt;
+        existing.updatedAt = item.updatedAt || existing.updatedAt;
+        existing.text = item.text;
+        existing.chapterTitle = item.chapterTitle;
+        existing.chapterSha = newSha;
+        existing.synced = false;
+      } else {
+        newEntry.annotations.push(item);
+      }
+    });
+    if (migratedComment) {
+      const mergedComment = mergeChapterComment(newEntry.chapterComment, migratedComment) || migratedComment;
+      newEntry.chapterComment = Object.assign({}, mergedComment, {
+        chapterTitle: migratedComment.chapterTitle,
+        chapterSha: newSha,
+        synced: false
+      });
+      delete newEntry.chapterCommentDeletedAt;
+    }
+    newEntry.updatedAt = now;
+    newEntry.dirty = true;
+    oldEntry.annotations = remaining;
+    if (migratedComment) delete oldEntry.chapterComment;
+    oldEntry.updatedAt = now;
+    const oldHasContent = remaining.length > 0 || !!oldEntry.chapterComment;
+    if (!oldHasContent) delete store.files[oldKey];
+    else oldEntry.dirty = true;
+    saveAnnotationStore();
+    result.migrated = migrated.length;
+    return result;
+  }
+
+  async function migrateAuthorStatesForNewVersion(bookTitle, oldUnit, oldSha, newUnit, newChapters, catalog) {
+    if (!isAuthor()) return { migrated: 0, retained: 0, error: false };
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const file = await fetchAuthorStatesFile();
+        const items = file.items || {};
+        const newSha = String(newUnit.file.sha || '');
+        const nextItems = Object.assign({}, items);
+        let migrated = 0;
+        let retained = 0;
+        Object.keys(items).forEach((key) => {
+          const item = items[key];
+          if (!item || !item.settled) return;
+          if (item.book !== bookTitle || item.chapterPath !== oldUnit.file.path) return;
+          if (String(item.chapterSha || '').toLowerCase() !== String(oldSha || '').toLowerCase()) return;
+          const candidates = catalog.get(normalizedSentenceText(item.text)) || [];
+          if (candidates.length !== 1) { retained++; return; }
+          const target = candidates[0];
+          const nextKey = authorStateKey(bookTitle, oldUnit.file.path, newSha, target.subIndex, target.sentenceIndex);
+          if (!nextItems[nextKey]) {
+            nextItems[nextKey] = Object.assign({}, item, {
+              chapterSha: newSha,
+              subIndex: target.subIndex,
+              sentenceIndex: target.sentenceIndex,
+              text: target.text,
+              chapterTitle: target.chapterTitle || item.chapterTitle || ''
+            });
+          }
+          delete nextItems[key];
+          migrated++;
+        });
+        if (!migrated) {
+          authorStateCache.data = { items: items };
+          authorStateCache.sha = file.sha || null;
+          authorStateCache.at = Date.now();
+          return { migrated: 0, retained, error: false };
+        }
+        const res = await feedbackApi('/contents/author-states.json', {
+          method: 'PUT',
+          body: {
+            message: 'author-state: migrate to new chapter version',
+            content: toBase64Utf8(JSON.stringify({ version: 1, items: nextItems }, null, 2)),
+            branch: 'main',
+            ...(file.sha ? { sha: file.sha } : {})
+          }
+        });
+        if (res.status === 409) continue;
+        if (!res.ok) throw new Error('author state migrate failed ' + res.status);
+        const putData = await res.json();
+        authorStateCache.data = { items: nextItems };
+        authorStateCache.sha = putData && putData.content ? putData.content.sha : null;
+        authorStateCache.at = Date.now();
+        return { migrated, retained, error: false };
+      } catch (err) {
+        lastError = err;
+      }
+    }
+    return { migrated: 0, retained: 0, error: true, message: lastError ? String(lastError.message || lastError) : '' };
+  }
+
+  async function checkForChapterUpdate(options = {}) {
+    if (!state.auth || !state.book || !state.units.length) return false;
+    if (!options.allowSheetOpen && els.annotationSheet && !els.annotationSheet.classList.contains('is-hidden')) return false;
+    const throttleMs = options.throttleMs === undefined ? 15000 : options.throttleMs;
+    if (!options.force && throttleMs > 0 && Date.now() - chapterUpdateState.lastAt < throttleMs) return false;
+    if (chapterUpdateState.busy) return chapterUpdateState.busy;
+    const unit = state.units[state.unitIndex];
+    if (!unit || !unit.file) return false;
+    const oldSha = String(unit.file.sha || '');
+    const oldBook = state.book;
+    const oldSubIndex = state.subIndex;
+    const oldChapterTitle = state.unitChapters[oldSubIndex] ? state.unitChapters[oldSubIndex].title : '';
+    const requestId = state.requestId;
+    chapterUpdateState.lastAt = Date.now();
+    chapterUpdateState.busy = (async () => {
+      try {
+        const base = `/repos/${encodeURIComponent(state.auth.owner)}/${encodeURIComponent(state.auth.repo)}`;
+        const tree = await ghJson(`${base}/git/trees/${encodeURIComponent(state.auth.branch || 'main')}?recursive=1`);
+        const entries = Array.isArray(tree.tree) ? tree.tree : [];
+        const treeItem = entries.find((entry) => entry.type === 'blob' && entry.path === unit.file.path);
+        if (!treeItem) return false;
+        const newSha = String(treeItem.sha || '');
+        if (!newSha || newSha === oldSha) return false;
+        if (requestId !== state.requestId) return false;
+        const newFile = Object.assign({}, unit.file, { sha: newSha, size: Number(treeItem.size) || unit.file.size || 0 });
+        const newUnit = Object.assign({}, unit, { file: newFile, chapters: null, loading: null });
+        const newChapters = await loadUnit(newUnit);
+        if (!newChapters || !newChapters.length) return false;
+        if (requestId !== state.requestId) return false;
+        if (ttsState.playing) ttsStop();
+        const migration = migrateUnsyncedAnnotationsToNewVersion(oldBook, unit, oldSha, newUnit, newChapters);
+        let authorMigration = { migrated: 0, retained: 0, error: false };
+        if (isAuthor()) {
+          const catalog = buildSentenceCatalog(newChapters);
+          authorMigration = await migrateAuthorStatesForNewVersion(oldBook.title, unit, oldSha, newUnit, newChapters, catalog);
+        }
+        await flushAnnotations();
+        unit.file.sha = newSha;
+        unit.file.size = newFile.size;
+        const fileEntry = (oldBook.files || []).find((item) => item.path === unit.file.path);
+        if (fileEntry) {
+          fileEntry.sha = newSha;
+          fileEntry.size = newFile.size;
+        }
+        unit.chapters = newChapters;
+        unit.loading = null;
+        state.unitChapters = newChapters;
+        let nextSubIndex = oldSubIndex;
+        if (oldChapterTitle) {
+          const matchIndex = newChapters.findIndex((chapter) => String(chapter.title || '') === oldChapterTitle);
+          if (matchIndex >= 0) nextSubIndex = matchIndex;
+        }
+        state.subIndex = Math.max(0, Math.min(newChapters.length - 1, nextSubIndex));
+        renderCurrent(false);
+        loadAnnotationsForUnit(oldBook, unit);
+        if (isAuthor()) ensureAuthorStates(true).then(() => { if (state.book === oldBook) applyAuthorStateClasses(); });
+        const notes = [];
+        if (migration.migrated) notes.push('已迁移 ' + migration.migrated + ' 条未同步圈注到新版本');
+        if (migration.retained) notes.push(migration.retained + ' 条圈注因原文变化保留在旧版本历史');
+        if (migration.commentMigrated) notes.push('已迁移本章评语');
+        if (migration.commentRetained) notes.push('本章评语因章节变化保留在旧版本历史');
+        if (authorMigration.migrated) notes.push('已迁移 ' + authorMigration.migrated + ' 条改法已定');
+        if (authorMigration.retained) notes.push(authorMigration.retained + ' 条改法已定保留在旧版本历史');
+        if (authorMigration.error) notes.push('部分改法已定未能迁移，暂留在旧版本历史');
+        toast('章节已更新' + (notes.length ? '：' + notes.join('；') : '，已加载新版本'));
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        chapterUpdateState.busy = null;
+      }
+    })();
+    return chapterUpdateState.busy;
+  }
+
+  async function openSheetWithVersionCheck(span, sentenceIndex) {
+    const updated = await checkForChapterUpdate({ force: true, throttleMs: 5000, allowSheetOpen: false });
+    if (updated) return;
+    if (!span || !span.isConnected) return;
+    openAnnotationSheet(span, sentenceIndex);
   }
 
   /* ---------- 贡献与共读 ---------- */
@@ -1994,7 +2422,7 @@
       tag.title = '作者专属状态，点击修改' + (item.status && ADOPTION_STATUS[item.status] ? '（' + ADOPTION_STATUS[item.status] + '）' : '');
       tag.addEventListener('click', (event) => {
         event.stopPropagation();
-        openAnnotationSheet(span, Number(item.sentenceIndex));
+        openSheetWithVersionCheck(span, Number(item.sentenceIndex));
       });
       let anchor = span;
       let next = anchor.nextElementSibling;
@@ -2024,6 +2452,8 @@
 
   async function toggleAuthorSettled(span, sentenceIndex) {
     if (!isAuthor() || !state.book || !state.units.length) return;
+    const updated = await checkForChapterUpdate({ force: true, throttleMs: 0, allowSheetOpen: true });
+    if (updated) { closeAnnotationSheet(); return; }
     const book = state.book;
     const unit = state.units[state.unitIndex];
     const chapter = state.unitChapters[state.subIndex];
@@ -3303,11 +3733,12 @@
     if (!state.book) return;
     writeJson(LS_PROGRESS, { book: state.book.title, unitIndex: state.unitIndex, subIndex: state.subIndex });
   }
-  function goChapter(delta) {
+  async function goChapter(delta) {
     if (!state.book || !state.units.length || !state.unitChapters.length) return;
-    flushAnnotations();
     closeAnnotationSheet();
     ttsStop();
+    await checkForChapterUpdate({ throttleMs: 3000, allowSheetOpen: false });
+    flushAnnotations();
     if (delta > 0) {
       if (state.subIndex < state.unitChapters.length - 1) {
         state.subIndex++;
@@ -3767,7 +4198,7 @@
     els.mobileTocBtn.addEventListener('click', openShelf);
     els.ttsToggleBtn.addEventListener('click', ttsToggle);
     if (els.contributionBtn) els.contributionBtn.addEventListener('click', () => openContributionDialog(null));
-    if (els.chapterCommentBtn) els.chapterCommentBtn.addEventListener('click', openChapterCommentSheet);
+    if (els.chapterCommentBtn) els.chapterCommentBtn.addEventListener('click', openChapterCommentWithVersionCheck);
     if (els.chapterJoinBtn) els.chapterJoinBtn.addEventListener('click', openChapterContribution);
     if (ttsState.systemSupported) {
       if (typeof window.speechSynthesis.addEventListener === 'function') {
@@ -3785,7 +4216,14 @@
         saveTtsPosition(ttsState.currentIndex);
         flushAnnotations({ keepalive: true });
       }
+      if (document.visibilityState === 'visible') {
+        setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
+      }
     });
+    window.addEventListener('focus', () => {
+      setTimeout(() => { checkForChapterUpdate({ throttleMs: 15000 }); }, 250);
+    });
+    window.addEventListener('online', () => { flushAnnotations(); });
     els.stage.addEventListener('scroll', () => {
       const top = els.stage.scrollTop;
       const previous = state.lastStageScrollTop;
