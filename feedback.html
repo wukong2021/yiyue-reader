@@ -359,7 +359,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231o">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231p">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -429,7 +429,7 @@
     profileReaderId: '',
     expandedChapters: {},
     selectedChapters: {},
-    filters: { book: 'all', label: 'all', reader: 'all', keyword: '', sort: 'chapter' },
+    filters: { book: 'all', label: 'all', reader: 'all', keyword: '', sort: 'recent' },
     includeNames: true
   };
   var registrationCode = '';
@@ -467,7 +467,7 @@
     state.profileReaderId = '';
     state.expandedChapters = {};
     state.selectedChapters = {};
-    state.filters = { book: 'all', label: 'all', reader: 'all', keyword: '', sort: 'chapter' };
+    state.filters = { book: 'all', label: 'all', reader: 'all', keyword: '', sort: 'recent' };
     state.includeNames = true;
     if ($('reviewIncludeNames')) $('reviewIncludeNames').checked = true;
     if ($('reviewKeyword')) $('reviewKeyword').value = '';
