@@ -148,6 +148,9 @@
   .footer-btn { border: 0; background: transparent; padding: 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
   .footer-btn:hover { color: var(--ink); }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .tabs-card .tabs { margin-top: 0; padding-top: 0; border-top: 0; }
+  .manage-overview { margin-top: 14px; }
+  .manage-overview .summary { line-height: 1.9; }
   .tab-btn { border: 1px solid var(--line); background: transparent; color: var(--muted); padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; }
   .tab-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .review-toolbar { margin-top: 14px; }
@@ -240,7 +243,6 @@
   </div>
 
   <h1>读者圈注</h1>
-  <p class="sub">读者的圈注按匿名阅读凭证分开，备注名只显示在这个回执页。</p>
 
   <section class="card auth-card" id="authCard">
     <label for="tokenInput">回执查看凭证</label>
@@ -250,15 +252,7 @@
   </section>
 
   <section id="content" class="hidden">
-    <div class="card">
-      <div class="row">
-        <div class="summary" id="summary">正在读取…</div>
-        <div class="row">
-          <button id="addReaderBtn" type="button">登记新读者</button>
-          <button class="ghost" id="refreshBtn" type="button">刷新</button>
-          <button class="ghost" id="copyDashBtn" type="button">复制后台凭证</button>
-        </div>
-      </div>
+    <div class="card tabs-card">
       <div class="error hidden" id="loadError"></div>
       <div class="success hidden" id="banner"></div>
       <div class="tabs" role="tablist" aria-label="圈注视图">
@@ -266,34 +260,6 @@
         <button type="button" class="tab-btn" id="tabReaders" role="tab" aria-selected="false">按读者</button>
         <button type="button" class="tab-btn" id="tabManage" role="tab" aria-selected="false">读者管理</button>
         <button type="button" class="tab-btn" id="tabStats" role="tab" aria-selected="false">统计大屏</button>
-      </div>
-    </div>
-
-    <div class="card hidden" id="registerCard">
-      <h2>登记新读者</h2>
-      <p class="hint">填写备注名后，可以点按钮去 GitHub 生成带名字的 Token。登记成功后，两枚读者凭证会明文保存在你的独立凭证库 my-novel-vault；配对校验仍只使用哈希。</p>
-      <p class="hint">生成按钮会打开新标签页，仓库和权限按页面提示选择，再点 Generate token 复制回来。后台自己的回执查看凭证只保存在当前浏览器，不会存进凭证库。</p>
-      <div class="field"><label for="regRemark">备注名（必填，只显示在凭证后台）</label><input id="regRemark" autocomplete="off" placeholder="例如：作者本人"></div>
-      <div class="field">
-        <label for="regReadToken">阅读凭证</label>
-        <div class="token-input-row">
-          <input id="regReadToken" type="password" autocomplete="off" placeholder="只能读取小说仓库的凭证">
-          <button type="button" class="token-gen-btn" id="genReadBtn" disabled>生成阅读凭证</button>
-        </div>
-        <p class="token-name-hint" id="readTokenNameHint">先填写备注名，再生成阅读凭证</p>
-      </div>
-      <div class="field">
-        <label for="regFeedbackToken">反馈凭证</label>
-        <div class="token-input-row">
-          <input id="regFeedbackToken" type="password" autocomplete="off" placeholder="能读写反馈仓库的凭证">
-          <button type="button" class="token-gen-btn" id="genFeedbackBtn" disabled>生成反馈凭证</button>
-        </div>
-        <p class="token-name-hint" id="feedbackTokenNameHint">先填写备注名，再生成反馈凭证</p>
-      </div>
-      <div class="error hidden" id="regError"></div>
-      <div class="row" style="justify-content: flex-start; margin-top: 12px;">
-        <button id="regSubmit" type="button">确认登记</button>
-        <button class="ghost" id="regCancel" type="button">取消</button>
       </div>
     </div>
 
@@ -330,13 +296,51 @@
       <div id="profileContent"></div>
     </section>
     <section id="readerPanel" class="hidden">
+      <div class="card manage-overview">
+        <div class="row">
+          <div class="summary" id="summary">正在读取…</div>
+          <div class="row">
+            <button id="addReaderBtn" type="button">登记新读者</button>
+            <button class="ghost" id="refreshBtn" type="button">刷新</button>
+            <button class="ghost" id="copyDashBtn" type="button">复制后台凭证</button>
+          </div>
+        </div>
+      </div>
+      <div class="card hidden" id="registerCard">
+        <h2>登记新读者</h2>
+        <p class="hint">填写备注名后，可以点按钮去 GitHub 生成带名字的 Token。登记成功后，两枚读者凭证会明文保存在你的独立凭证库 my-novel-vault；配对校验仍只使用哈希。</p>
+        <p class="hint">生成按钮会打开新标签页，仓库和权限按页面提示选择，再点 Generate token 复制回来。后台自己的回执查看凭证只保存在当前浏览器，不会存进凭证库。</p>
+        <div class="field"><label for="regRemark">备注名（必填，只显示在凭证后台）</label><input id="regRemark" autocomplete="off" placeholder="例如：作者本人"></div>
+        <div class="field"><label for="regRole">角色</label><select id="regRole"><option value="reader">读者</option><option value="author">作者</option></select></div>
+        <div class="field">
+          <label for="regReadToken">阅读凭证</label>
+          <div class="token-input-row">
+            <input id="regReadToken" type="password" autocomplete="off" placeholder="只能读取小说仓库的凭证">
+            <button type="button" class="token-gen-btn" id="genReadBtn" disabled>生成阅读凭证</button>
+          </div>
+          <p class="token-name-hint" id="readTokenNameHint">先填写备注名，再生成阅读凭证</p>
+        </div>
+        <div class="field">
+          <label for="regFeedbackToken">反馈凭证</label>
+          <div class="token-input-row">
+            <input id="regFeedbackToken" type="password" autocomplete="off" placeholder="能读写反馈仓库的凭证">
+            <button type="button" class="token-gen-btn" id="genFeedbackBtn" disabled>生成反馈凭证</button>
+          </div>
+          <p class="token-name-hint" id="feedbackTokenNameHint">先填写备注名，再生成反馈凭证</p>
+        </div>
+        <div class="error hidden" id="regError"></div>
+        <div class="row" style="justify-content: flex-start; margin-top: 12px;">
+          <button id="regSubmit" type="button">确认登记</button>
+          <button class="ghost" id="regCancel" type="button">取消</button>
+        </div>
+      </div>
       <div id="list"></div>
     </section>
     <section id="statsPanel" class="hidden">
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231b">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231c">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -445,6 +449,7 @@
     setActiveTab('review');
     registerCard.classList.add('hidden');
     $('regRemark').value = '';
+    $('regRole').value = 'reader';
     $('regReadToken').value = '';
     $('regFeedbackToken').value = '';
     content.classList.add('hidden');
@@ -2613,45 +2618,35 @@
 
     list.replaceChildren();
     var active = activeReaderIds();
-    var currentNotes = 0;
-    var currentChapters = 0;
-    var historyNotes = 0;
-    var books = {};
-    state.groups.forEach(function (group) {
-      if (group.currentNoteCount > 0 || group.currentChapterCommentCount > 0) {
-        currentChapters++;
-        currentNotes += group.currentNoteCount + group.currentChapterCommentCount;
-        books[group.book] = true;
-      }
-      historyNotes += group.historyNoteCount + group.legacyChapterComments.length;
-    });
-
+    var registeredIds = Object.keys(state.registry.readers);
+    var registeredActive = registeredIds.filter(function (id) { return !state.registry.readers[id].disabled; });
+    var disabled = disabledReaderIds();
+    var authors = registeredIds.filter(function (id) { return state.registry.readers[id].role === 'author'; });
+    var personalIds = registeredIds.filter(function (id) { return state.registry.readers[id].personal && !state.registry.readers[id].disabled; });
+    var fileReaderIds = collectReaderIds(state.files);
+    var unregisteredIds = fileReaderIds.filter(function (id) { return !state.registry.readers[id]; });
     summary.innerHTML = '';
-    var strongBooks = document.createElement('strong');
-    strongBooks.textContent = String(Object.keys(books).length);
-    strongBooks.style.cursor = 'pointer';
-    strongBooks.title = '查看按书审阅';
-    strongBooks.addEventListener('click', function () { setActiveTab('review'); });
-    var strongReaders = document.createElement('strong');
-    strongReaders.textContent = String(active.length);
-    strongReaders.style.cursor = 'pointer';
-    strongReaders.title = '查看按读者';
-    strongReaders.addEventListener('click', function () { setActiveTab('readers'); });
-    var strongChapters = document.createElement('strong');
-    strongChapters.textContent = String(currentChapters);
-    strongChapters.style.cursor = 'pointer';
-    strongChapters.title = '查看按书审阅';
-    strongChapters.addEventListener('click', function () { setActiveTab('review'); });
-    var strongNotes = document.createElement('strong');
-    strongNotes.textContent = String(currentNotes);
-    strongNotes.style.cursor = 'pointer';
-    strongNotes.title = '查看统计大屏';
-    strongNotes.addEventListener('click', function () { setActiveTab('stats'); });
-    summary.append(strongBooks, ' 本书，', strongReaders, ' 位读者，', strongChapters, ' 章当前有反馈，', strongNotes, ' 条当前意见');
-    if (historyNotes > 0) {
-      var strongHistory = document.createElement('strong');
-      strongHistory.textContent = String(historyNotes);
-      summary.append('；历史版本 ', strongHistory, ' 处');
+    var strongTotal = document.createElement('strong');
+    strongTotal.textContent = String(registeredIds.length);
+    var strongActive = document.createElement('strong');
+    strongActive.textContent = String(registeredActive.length);
+    var strongDisabled = document.createElement('strong');
+    strongDisabled.textContent = String(disabled.length);
+    summary.append(strongTotal, ' 位已登记读者（启用 ', strongActive, ' 位，停用/已迁移 ', strongDisabled, ' 位）');
+    if (authors.length) {
+      var strongAuthors = document.createElement('strong');
+      strongAuthors.textContent = String(authors.length);
+      summary.append('；作者 ', strongAuthors, ' 位');
+    }
+    if (personalIds.length) {
+      var strongPersonal = document.createElement('strong');
+      strongPersonal.textContent = String(personalIds.length);
+      summary.append('；专属书房 ', strongPersonal, ' 位');
+    }
+    if (unregisteredIds.length) {
+      var strongUnregistered = document.createElement('strong');
+      strongUnregistered.textContent = String(unregisteredIds.length);
+      summary.append('；未登记凭证 ', strongUnregistered, ' 个');
     }
 
     if (!active.length) {
@@ -2663,7 +2658,6 @@
       active.forEach(function (readerId) { list.appendChild(renderReader(readerId)); });
     }
 
-    var disabled = disabledReaderIds();
     if (disabled.length) {
       var details = document.createElement('details');
       details.className = 'disabled-readers';
@@ -3022,6 +3016,7 @@
     if (show) {
       registrationCode = randomRegistrationCode();
       $('regRemark').value = '';
+      $('regRole').value = 'reader';
       $('regReadToken').value = '';
       $('regFeedbackToken').value = '';
       updateRegistrationLinks();
@@ -3030,6 +3025,7 @@
 
   async function registerReader() {
     var remark = $('regRemark').value.trim();
+    var role = $('regRole').value === 'author' ? 'author' : 'reader';
     var readToken = $('regReadToken').value.trim();
     var feedbackToken = $('regFeedbackToken').value.trim();
     regError.classList.add('hidden');
@@ -3081,6 +3077,7 @@
         readTokenHash: readHash,
         feedbackTokenHash: feedbackHash,
         remark: remark,
+        role: role,
         personal: false,
         createdAt: now,
         updatedAt: now,
@@ -3101,7 +3098,7 @@
       }
       showRegisterForm(false);
       await loadAll();
-      flash('已登记「' + remarkOf(readerId) + '」，两枚凭证已明文存入凭证库。把阅读链接和这两枚凭证发给这位读者即可。');
+      flash('已登记「' + remarkOf(readerId) + '」（' + (role === 'author' ? '作者' : '读者') + '），两枚凭证已明文存入凭证库。把阅读链接和这两枚凭证发给这位读者即可。');
     } catch (err) {
       regError.textContent = err && err.status === 0
         ? '暂时连不上网络，请检查后再试。'
