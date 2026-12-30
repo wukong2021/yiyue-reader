@@ -337,7 +337,7 @@
       <div id="statsContent"></div>
     </section>
     <div class="footer-links">
-      <a class="back" href="./?v=20261231h">← 返回阅读器</a>
+      <a class="back" href="./?v=20261231i">← 返回阅读器</a>
       <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
     </div>
 </section>
@@ -581,6 +581,14 @@
     var item = state.authorStates.items[authorStateKey(book, chapterPath, version, subIndex, sentenceIndex)];
     return Boolean(item && item.settled);
   }
+  function settledStatusOf(book, chapterPath, version, subIndex, sentenceIndex) {
+    var item = state.authorStates.items[authorStateKey(book, chapterPath, version, subIndex, sentenceIndex)];
+    return item && ADOPTION_STATUS[item.status] ? item.status : 'pending';
+  }
+  function isSettledPending(book, chapterPath, version, subIndex, sentenceIndex) {
+    return isSettled(book, chapterPath, version, subIndex, sentenceIndex) &&
+      settledStatusOf(book, chapterPath, version, subIndex, sentenceIndex) === 'pending';
+  }
   function pendingSentenceReaderIds(group, sentence, version) {
     var readerIds = {};
     (sentence.labelList || []).forEach(function (label) {
@@ -599,7 +607,7 @@
   function chapterPendingBreakdown(group) {
     var version = group.currentVersion || '';
     var pendingContributions = 0;
-    var authorOnlySettled = 0;
+    var pendingSettled = 0;
     var settledTotal = 0;
     (group.currentSentences || []).forEach(function (sentence) {
       var pending = pendingSentenceReaderIds(group, sentence, version);
@@ -607,7 +615,7 @@
       var settled = isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
       if (settled) {
         settledTotal++;
-        if (!pending.length) authorOnlySettled++;
+        if (settledStatusOf(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex) === 'pending') pendingSettled++;
       }
     });
     var pendingComments = pendingChapterComments(group, version).length;
@@ -615,9 +623,9 @@
     return {
       pendingContributions: pendingContributions,
       pendingComments: pendingComments,
-      authorOnlySettled: authorOnlySettled,
+      pendingSettled: pendingSettled,
       settledTotal: settledTotal,
-      pendingTotal: pendingContributions + authorOnlySettled
+      pendingTotal: pendingContributions + pendingSettled
     };
   }
   function groupPendingCount(group) {
@@ -1424,7 +1432,7 @@
       var pendingBreakdown = chapterPendingBreakdown(group);
       group.currentPendingContributionCount = pendingBreakdown.pendingContributions;
       group.currentPendingChapterCommentCount = pendingBreakdown.pendingComments;
-      group.currentAuthorOnlySettledCount = pendingBreakdown.authorOnlySettled;
+      group.currentPendingSettledCount = pendingBreakdown.pendingSettled;
       group.currentSettledCount = pendingBreakdown.settledTotal;
       group.currentPendingCount = pendingBreakdown.pendingTotal;
       group.latestAt = latestActivityOf(group.files);
@@ -1532,11 +1540,12 @@
     return (ids || []).map(function (id) { return remarkOf(id); });
   }
   function renderAdoptionRow(group, version, sentence, readerId, scope) {
+    var authorSettled = scope === 'author-settled';
     var row = document.createElement('div');
     row.className = 'adoption-row';
     var who = document.createElement('span');
     who.className = 'who';
-    who.textContent = remarkOf(readerId);
+    who.textContent = authorSettled ? '改法已定' : remarkOf(readerId);
     row.appendChild(who);
     var label = document.createElement('span');
     label.textContent = '处理：';
@@ -1548,9 +1557,15 @@
       option.textContent = ADOPTION_STATUS[status];
       select.appendChild(option);
     });
-    select.value = adoptionStatusOf(readerId, group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex, scope);
-    select.setAttribute('aria-label', '设置 ' + remarkOf(readerId) + ' 的采纳状态');
+    select.value = authorSettled
+      ? settledStatusOf(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)
+      : adoptionStatusOf(readerId, group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex, scope);
+    select.setAttribute('aria-label', '设置 ' + (authorSettled ? '改法已定' : remarkOf(readerId)) + ' 的处理状态');
     select.addEventListener('change', function () {
+      if (authorSettled) {
+        setAuthorSettledStatus(group, version, sentence, select.value);
+        return;
+      }
       setAdoption({
         readerId: readerId, book: group.book, chapterPath: group.chapterPath,
         chapterFile: group.chapterFile, chapterTitle: group.title,
@@ -1561,6 +1576,26 @@
     });
     row.appendChild(select);
     return row;
+  }
+
+  async function setAuthorSettledStatus(group, version, sentence, status) {
+    var key = authorStateKey(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+    var item = state.authorStates.items[key];
+    if (!item) { flash('找不到这条改法已定记录。', true); await loadAll(); return; }
+    var previous = item.status;
+    var previousUpdatedAt = item.statusUpdatedAt;
+    item.status = ADOPTION_STATUS[status] ? status : 'pending';
+    item.statusUpdatedAt = new Date().toISOString();
+    try {
+      await saveAuthorStates('author-state: status ' + group.book + ' / ' + (group.title || group.chapterFile) + ' = ' + item.status);
+      flash('已记录「改法已定」处理状态：' + ADOPTION_STATUS[item.status]);
+      render();
+    } catch (err) {
+      item.status = previous;
+      item.statusUpdatedAt = previousUpdatedAt;
+      flash('改法已定状态没有保存，请刷新后重试。', true);
+      await loadAll();
+    }
   }
 
   async function setAdoption(opts) {
@@ -1599,7 +1634,7 @@
     var next = !(state.authorStates.items[key] && state.authorStates.items[key].settled);
     if (next) {
       state.authorStates.items[key] = {
-        settled: true, updatedAt: now, book: group.book, chapterPath: group.chapterPath,
+        settled: true, status: 'pending', updatedAt: now, book: group.book, chapterPath: group.chapterPath,
         chapterSha: version || '', subIndex: sentence.subIndex, sentenceIndex: sentence.sentenceIndex
       };
     } else {
@@ -1662,6 +1697,9 @@
         settledBtn.addEventListener('click', function () { toggleSettled(group, version, sentence); });
         stateRow.appendChild(settledBtn);
         block.appendChild(stateRow);
+        if (settled) {
+          block.appendChild(renderAdoptionRow(group, version, sentence, 'author', 'author-settled'));
+        }
 
         var readerIds = {};
         (sentence.labelList || []).forEach(function (label) {
@@ -1774,7 +1812,7 @@
       '已处理 ' + processedItems + ' 条',
       group.currentReaderIds.length + ' 位读者'
     ];
-    if (group.currentSettledCount) metaParts.push('其中改法已定 ' + group.currentSettledCount + ' 处');
+    if (group.currentSettledCount) metaParts.push('改法已定 ' + group.currentSettledCount + ' 处（待处理 ' + (group.currentPendingSettledCount || 0) + ' 处）');
     if (group.currentUpdatedAt) metaParts.push('更新于 ' + formatTime(group.currentUpdatedAt));
     if (group.currentNoteCount === 0 && group.currentChapterCommentCount === 0 && !group.currentSettledCount) metaParts.push('当前版本暂无反馈');
     if (group.historyNoteCount || group.legacyChapterComments.length) metaParts.push('历史版本 ' + (group.historyNoteCount + group.legacyChapterComments.length) + ' 条');
@@ -1959,9 +1997,13 @@
     });
     var pendingSentenceKeys = {};
     pendingSentences.forEach(function (entry) { pendingSentenceKeys[entry.sentence.key] = true; });
-    var authorOnlySettled = (group.currentSentences || []).filter(function (sentence) {
-      if (pendingSentenceKeys[sentence.key]) return false;
-      return isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+    var pendingSettledSentences = (group.currentSentences || []).filter(function (sentence) {
+      return isSettledPending(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex);
+    });
+    var pendingSettledKeys = {};
+    pendingSettledSentences.forEach(function (sentence) { pendingSettledKeys[sentence.key] = true; });
+    var authorOnlySettled = pendingSettledSentences.filter(function (sentence) {
+      return !pendingSentenceKeys[sentence.key];
     });
     var pendingComments = pendingChapterComments(group, version);
     pendingComments.forEach(function (comment) { pendingReaderSet[comment.readerId] = true; });
@@ -1981,7 +2023,8 @@
     if (group.currentUpdatedAt) lines.push('- 版本更新时间：' + formatTime(group.currentUpdatedAt));
     lines.push('- 句级意见（待处理）：' + pendingSentenceCount + ' 条');
     lines.push('- 章级评语（待处理）：' + pendingComments.length + ' 条');
-    if (authorOnlySettled.length) lines.push('- 改法已定（仅作者、待处理）：' + authorOnlySettled.length + ' 处');
+    lines.push('- 改法已定（待处理）：' + pendingSettledSentences.length + ' 处');
+    if (authorOnlySettled.length) lines.push('- 其中仅作者改法已定（无待处理读者意见）：' + authorOnlySettled.length + ' 处');
     lines.push('- 已处理（不进本包）：' + processedItems + ' 条');
     lines.push('- 参与读者：' + (readerIds.length ? readerText : '0 位'));
     lines.push('- 标签统计（仅待处理）：' + statLine);
@@ -2008,7 +2051,7 @@
         var who = includeNames ? (comment.remark || remarkOf(comment.readerId)) : '读者';
         lines.push('- 句级评语（' + who + '）：' + comment.text);
       });
-      if (isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)) {
+      if (pendingSettledKeys[sentence.key]) {
         lines.push('- 改法已定：作者已定（DSH 先问清作者的具体改法，不要自行替作者决定）');
       }
       var times = [];
@@ -2060,6 +2103,13 @@
         text: comment.text, status: rec && ADOPTION_STATUS[rec.status] ? rec.status : 'pending'
       });
     });
+    pendingSettledSentences.forEach(function (sentence) {
+      records.push({
+        readerId: 'author', book: group.book, chapterPath: group.chapterPath,
+        chapterSha: version, subIndex: sentence.subIndex, sentenceIndex: sentence.sentenceIndex,
+        scope: 'author-settled', text: sentence.text, status: settledStatusOf(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)
+      });
+    });
     if (records.length) {
       lines.push('### 采纳记录模板（JSON，人工审稿确认后回填 status）');
       lines.push('');
@@ -2086,6 +2136,7 @@
       '- 读者问题标签只表示问题类别，不是改法；DSH 先结合原句、评语和上下文理解，再向作者提出建议。',
       '- “改法已定”是作者专属状态，只有作者能在阅读器或圈注后台设置；它不是问题标签，不计入读者贡献。',
       '- **人工审稿第一步：先单独列出所有“改法已定”项，逐条向作者确认已经确定的具体改法；确认前不要改该句，也不要自行替作者决定。处理完这些再处理其他意见。**',
+      '- 改法已定与读者意见使用同一组处理状态（adopted / partial / rejected / pending）；模板中 scope 为 "author-settled" 的记录就是改法已定项。',
       '- DSH 不直接改稿。任何实际改稿前都要先征询作者。',
       '- 同一句有不同标签或不同读者意见时，先列出分歧，由作者决定，不自行取舍。',
       '- “前后矛盾”要先核对上下文证据，不能只凭一句摘录就改设定。',
@@ -2110,7 +2161,7 @@
     usable.forEach(function (group) {
       var version = group.currentVersion || '';
       (group.currentSentences || []).forEach(function (sentence) {
-        if (!isSettled(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)) return;
+        if (!isSettledPending(group.book, group.chapterPath, version, sentence.subIndex, sentence.sentenceIndex)) return;
         settledItems.push({ group: group, sentence: sentence });
       });
     });
@@ -3004,8 +3055,20 @@
   async function importAdoptions(records) {
     if (!Array.isArray(records)) { showToast('文件内容不是采纳记录数组。', true); return; }
     var merged = 0;
+    var authorMerged = 0;
     records.forEach(function (rec) {
-      if (!rec || !ADOPTION_STATUS[rec.status] || !rec.readerId || !rec.book || !rec.chapterPath) return;
+      if (!rec || !ADOPTION_STATUS[rec.status] || !rec.book || !rec.chapterPath) return;
+      if (rec.scope === 'author-settled') {
+        var authorKey = authorStateKey(rec.book, rec.chapterPath, rec.chapterSha || '', rec.subIndex, rec.sentenceIndex);
+        var item = state.authorStates.items[authorKey];
+        if (!item) return;
+        item.status = rec.status;
+        item.statusUpdatedAt = new Date().toISOString();
+        if (rec.fix) item.fix = String(rec.fix);
+        authorMerged++;
+        return;
+      }
+      if (!rec.readerId) return;
       var key = adoptionKeyOf(rec);
       var found = null;
       (state.adoptions.records || []).forEach(function (item) { if (item && adoptionKeyOf(item) === key) found = item; });
@@ -3024,10 +3087,11 @@
       found.updatedAt = new Date().toISOString();
       merged++;
     });
-    if (!merged) { showToast('没有可导入的记录。', true); return; }
+    if (!merged && !authorMerged) { showToast('没有可导入的记录。', true); return; }
     try {
-      await saveAdoptions('adoption: import ' + merged + ' records');
-      flash('已导入 ' + merged + ' 条采纳记录。');
+      if (merged) await saveAdoptions('adoption: import ' + merged + ' records');
+      if (authorMerged) await saveAuthorStates('author-state: import ' + authorMerged + ' statuses');
+      flash('已导入 ' + merged + ' 条采纳记录' + (authorMerged ? '、' + authorMerged + ' 条改法已定状态' : '') + '。');
       await loadAll();
     } catch (err) {
       flash('采纳记录导入失败，请刷新后重试。', true);

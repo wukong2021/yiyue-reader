@@ -1991,7 +1991,7 @@
       tag.type = 'button';
       tag.className = 'author-settled-tag';
       tag.textContent = '改法已定';
-      tag.title = '作者专属状态，点击修改';
+      tag.title = '作者专属状态，点击修改' + (item.status && ADOPTION_STATUS[item.status] ? '（' + ADOPTION_STATUS[item.status] + '）' : '');
       tag.addEventListener('click', (event) => {
         event.stopPropagation();
         openAnnotationSheet(span, Number(item.sentenceIndex));
@@ -2039,6 +2039,7 @@
         if (on) delete items[key];
         else items[key] = {
           settled: true,
+          status: 'pending',
           updatedAt: new Date().toISOString(),
           book: book.title,
           chapterPath: unit.file.path,
@@ -2475,6 +2476,8 @@
       const card = makeEl('div', 'contrib-item author-settled-only');
       const head = makeEl('div', 'contrib-item-head');
       head.appendChild(makeEl('span', 'settled-chip', '改法已定'));
+      const settledStatus = ADOPTION_STATUS[item.status] ? item.status : 'pending';
+      head.appendChild(makeEl('span', 'contrib-status status-' + settledStatus, ADOPTION_STATUS[settledStatus]));
       head.appendChild(makeEl('span', 'contrib-scope', '仅作者'));
       card.appendChild(head);
       card.appendChild(makeEl('div', 'contrib-item-text', item.text || ''));
