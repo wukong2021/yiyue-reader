@@ -487,6 +487,42 @@
     return { version: 1, readers };
   }
 
+  function normalizeReaderAccess(rawAccess) {
+    const source = rawAccess && rawAccess.books && typeof rawAccess.books === 'object' && !Array.isArray(rawAccess.books)
+      ? rawAccess.books
+      : {};
+    const books = {};
+    Object.keys(source).forEach((title) => {
+      const rule = source[title];
+      if (!title || !rule) return;
+      if (rule === '*' || rule.all === true) {
+        books[title] = { all: true, chapters: [] };
+        return;
+      }
+      const list = Array.isArray(rule) ? rule : (Array.isArray(rule.chapters) ? rule.chapters : []);
+      const chapters = Array.from(new Set(list.map((item) => String(item || '').trim()).filter(Boolean)));
+      if (chapters.length) books[title] = { all: false, chapters };
+    });
+    return { books };
+  }
+
+  function canSeeBook(book) {
+    if (!book) return false;
+    if (isAuthor()) return true;
+    const access = state.auth && state.auth.access;
+    return !!(access && access.books && Object.prototype.hasOwnProperty.call(access.books, book.title));
+  }
+
+  function canSeeChapter(book, rel) {
+    if (!book || !rel) return false;
+    if (isAuthor()) return true;
+    const access = state.auth && state.auth.access;
+    const rule = access && access.books && access.books[book.title];
+    if (!rule) return false;
+    if (rule.all) return true;
+    return Array.isArray(rule.chapters) && rule.chapters.indexOf(rel) !== -1;
+  }
+
   async function fetchReadersRegistry(feedbackToken) {
     let res;
     try {
@@ -571,10 +607,13 @@
         });
       }
       state.books = Array.from(groups.values()).map((book) => {
+        book.files = Array.from(new Map(book.files.map((file) => [file.rel, file])).values())
+          .filter((file) => canSeeChapter(book, file.rel));
         book.files.sort((a, b) => a.rel.localeCompare(b.rel, 'zh-CN', { numeric: true }));
         book.outline = book.files.find((file) => /作品大纲/i.test(file.name.replace(/\.[^.]+$/, ''))) || null;
         return book;
-      }).sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
+      }).filter((book) => book.files.length > 0)
+        .sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }));
       if (tree.truncated) toast('仓库文件较多，仅列出了 GitHub 返回的首批文件');
       els.bookCount.textContent = String(state.books.length);
       renderBooks();
@@ -583,8 +622,15 @@
       }).catch(() => {});
       showShelfEmpty(state.books.length === 0, false);
       if (state.books.length === 0) {
-        setStatus('书库为空，请先发布小说');
+        if (isAuthor()) {
+          els.shelfEmpty.textContent = '还没有找到可阅读的小说。';
+          setStatus('书库为空，请先发布小说');
+        } else {
+          els.shelfEmpty.textContent = '暂无可阅读的章节，请联系作者开通阅读范围。';
+          setStatus('暂无阅读权限，请联系作者');
+        }
       } else {
+        els.shelfEmpty.textContent = '还没有找到可阅读的小说。';
         setStatus(`书库已就绪 · ${state.books.length} 本书`, '');
       }
       if (state.book && !state.books.some((b) => b.title === state.book.title)) {
@@ -730,9 +776,11 @@
   }
 
   function bookUnits(book) {
-    const ordered = book.outline
-      ? [book.outline].concat(book.files.filter((file) => file !== book.outline))
-      : book.files.slice();
+    const visibleFiles = book.files.filter((file) => canSeeChapter(book, file.rel));
+    const visibleOutline = book.outline && canSeeChapter(book, book.outline.rel) ? book.outline : null;
+    const ordered = visibleOutline
+      ? [visibleOutline].concat(visibleFiles.filter((file) => file !== visibleOutline))
+      : visibleFiles;
     return ordered.map((file) => {
       const isOutline = file === book.outline;
       return {
@@ -843,7 +891,8 @@
   /* ---------- 打开与解析 ---------- */
   async function openBookUnit(title, unitIndex, options = {}) {
     const book = state.books.find((b) => b.title === title);
-    if (!book) return;
+    if (!book || !canSeeBook(book)) return;
+    if (!Number.isInteger(unitIndex) || unitIndex < 0 || unitIndex >= bookUnits(book).length) return;
     closeAnnotationSheet();
     ttsStop();
     if (state.book && state.units.length) {
@@ -4908,7 +4957,8 @@
             readerId: pairing.readerId,
             remark: record.remark || '',
             personal: Boolean(record.personal),
-            role: record.role || 'reader'
+            role: record.role || 'reader',
+            access: normalizeReaderAccess(record.access)
           });
           applyBranding(record);
           recordReaderLogin();
@@ -5071,7 +5121,12 @@
         pairing = {
           ok: true,
           readerId: auth.readerId,
-          record: { remark: auth.remark || '', personal: Boolean(auth.personal), role: auth.role || 'reader' }
+          record: {
+            remark: auth.remark || '',
+            personal: Boolean(auth.personal),
+            role: auth.role || 'reader',
+            access: auth.access
+          }
         };
       }
       if (!pairing.ok) {
@@ -5090,6 +5145,7 @@
       auth.remark = record.remark || '';
       auth.personal = Boolean(record.personal);
       auth.role = record.role || 'reader';
+      auth.access = normalizeReaderAccess(record.access);
       applyBranding(record);
       state.auth = auth;
       state.auth.branch = auth.branch || 'main';

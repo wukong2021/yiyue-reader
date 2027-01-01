@@ -250,6 +250,21 @@
     .file-card { padding: 16px 14px 4px; }
     .reader-card { padding: 16px 14px; }
   }
+  .access-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(51,40,43,.42); display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .access-dialog { width: min(640px, 100%); max-height: 86vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: 0 18px 60px rgba(51,40,43,.28); }
+  .access-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+  .access-head h3 { margin: 0; font-size: 16px; }
+  .access-note { font-size: 12px; color: var(--muted); line-height: 1.8; margin: 0 0 12px; }
+  .access-book { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  .access-book-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .access-book-name { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+  .access-whole { display: flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  .access-chapters { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 5px 12px; padding-top: 6px; border-top: 1px dashed var(--line); }
+  .access-chapter { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 1.55; cursor: pointer; overflow-wrap: anywhere; }
+  .access-chapter input { margin-top: 3px; flex: none; }
+  .access-chapter.is-disabled { opacity: .55; }
+  .access-empty { font-size: 12.5px; color: var(--muted); padding: 10px 0; line-height: 1.8; }
+  .access-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -277,7 +292,7 @@
         <div class="topbar-kpi" title="当前待处理意见数（含待处理改法已定）"><span>待处理</span><strong id="kpiPending">0</strong></div>
       </div>
       <div class="topbar-actions">
-        <a class="back" href="./?v=20270101a">返回阅读</a>
+        <a class="back" href="./?v=20270101b">返回阅读</a>
         <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
       </div>
     </div>
@@ -1059,6 +1074,305 @@
     return panel;
   }
 
+  function accessBooksOf(record) {
+    var books = record && record.access && record.access.books;
+    return (books && typeof books === 'object' && !Array.isArray(books)) ? books : {};
+  }
+
+  function accessRuleAll(rule) {
+    return rule === '*' || !!(rule && rule.all === true);
+  }
+
+  function accessRuleChapters(rule) {
+    if (!rule || accessRuleAll(rule)) return [];
+    if (Array.isArray(rule)) return rule.map(String);
+    return Array.isArray(rule.chapters) ? rule.chapters.map(String) : [];
+  }
+
+  function accessSummary(record) {
+    if (record && record.role === 'author') return '全部书籍章节';
+    var books = accessBooksOf(record);
+    var whole = 0, partialBooks = 0, partialChapters = 0;
+    Object.keys(books).forEach(function (title) {
+      var rule = books[title];
+      if (accessRuleAll(rule)) whole++;
+      else {
+        var chapters = accessRuleChapters(rule);
+        if (chapters.length) { partialBooks++; partialChapters += chapters.length; }
+      }
+    });
+    if (!whole && !partialBooks) return '未授权（看不到书）';
+    var parts = [];
+    if (whole) parts.push(whole + ' 本整本');
+    if (partialBooks) parts.push(partialBooks + ' 本指定章节（共 ' + partialChapters + ' 章）');
+    return parts.join('、');
+  }
+
+  function pickBookReadToken() {
+    var ids = Object.keys(state.registry.readers || {});
+    ids.sort(function (a, b) {
+      var aa = state.registry.readers[a] && state.registry.readers[a].role === 'author' ? 0 : 1;
+      var bb = state.registry.readers[b] && state.registry.readers[b].role === 'author' ? 0 : 1;
+      return aa - bb;
+    });
+    for (var i = 0; i < ids.length; i++) {
+      var saved = state.vault && state.vault.readers && state.vault.readers[ids[i]];
+      if (saved && saved.readingToken) return saved.readingToken;
+    }
+    return '';
+  }
+
+  function encodeRepoPath(path) {
+    return String(path || '').split('/').map(encodeURIComponent).join('/');
+  }
+
+  async function bookRepoFetch(path, token) {
+    var res = await fetch('https://api.github.com/repos/' + OWNER + '/' + BOOK_REPO + '/' + path, {
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      },
+      cache: 'no-store'
+    });
+    if (!res.ok) {
+      var err = new Error('HTTP ' + res.status);
+      err.status = res.status;
+      throw err;
+    }
+    return res;
+  }
+
+  function formatAccessChapterTitle(meta, fallback) {
+    var data = meta || {};
+    var volume = String(data.volume || '').trim();
+    var volumeMatch = volume.match(/^v(\d+)$/i);
+    if (volumeMatch) volume = '第' + volumeMatch[1].padStart(2, '0') + '卷';
+    else if (volume && !/^第/.test(volume)) volume = '第' + volume + '卷';
+    var numRaw = String(data.num == null ? '' : data.num).trim();
+    var chapterPart = numRaw
+      ? (/^\d+$/.test(numRaw) ? '第' + numRaw.padStart(2, '0') + '章' : numRaw)
+      : '';
+    var title = String(data.title || '').trim();
+    var prefix = [volume, chapterPart].filter(Boolean).join(' ');
+    if (prefix && title) return prefix + ' ' + title;
+    if (prefix) return prefix;
+    return title || fallback || '';
+  }
+
+  async function loadBookCatalog(token) {
+    var tree = await (await bookRepoFetch('git/trees/main?recursive=1', token)).json();
+    var entries = Array.isArray(tree && tree.tree) ? tree.tree : [];
+    var map = {};
+    entries.forEach(function (item) {
+      if (!item || item.type !== 'blob') return;
+      var parts = String(item.path || '').split('/');
+      if (parts.length < 3 || parts[0] !== 'books') return;
+      var bookTitle = parts[1];
+      var rel = parts.slice(2).join('/');
+      if (!bookTitle || bookTitle.charAt(0) === '.' || rel.split('/').some(function (part) { return part.charAt(0) === '.'; })) return;
+      if (!/\.(txt|text|md|markdown|epub)$/i.test(rel)) return;
+      var name = rel.split('/').pop();
+      var extMatch = name.match(/\.[^.]+$/);
+      if (!map[bookTitle]) map[bookTitle] = { title: bookTitle, files: [] };
+      map[bookTitle].files.push({
+        rel: rel,
+        name: name,
+        title: name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim() || name,
+        ext: extMatch ? extMatch[0].toLowerCase() : ''
+      });
+    });
+    var books = Object.keys(map).map(function (title) { return map[title]; });
+    books.sort(function (a, b) { return a.title.localeCompare(b.title, 'zh-CN', { numeric: true }); });
+    await Promise.all(books.map(async function (book) {
+      book.files.sort(function (a, b) { return a.rel.localeCompare(b.rel, 'zh-CN', { numeric: true }); });
+      var index = null;
+      try {
+        var res = await bookRepoFetch('contents/' + encodeRepoPath('books/' + book.title + '/chapters.json') + '?ref=main', token);
+        var data = await res.json();
+        var parsed = JSON.parse(base64ToUtf8(data.content));
+        index = parsed && parsed.chapters && typeof parsed.chapters === 'object' ? parsed.chapters : null;
+      } catch (_) { index = null; }
+      book.files.forEach(function (file) {
+        file.label = file.title;
+        if (/作品大纲/i.test(file.name.replace(/\.[^.]+$/, ''))) {
+          file.label = '作品大纲';
+        } else if ((file.ext === '.md' || file.ext === '.markdown') && index) {
+          var meta = index[file.rel] || index[file.name];
+          if (meta) file.label = formatAccessChapterTitle(meta, file.title);
+        }
+      });
+    }));
+    return books;
+  }
+
+  async function openAccessEditor(readerId) {
+    var record = state.registry.readers[readerId];
+    if (!record) return;
+    if (record.role === 'author') {
+      showToast('作者本人默认可以看全部书籍和章节，不需要设置阅读范围。');
+      return;
+    }
+    var old = document.getElementById('accessOverlay');
+    if (old) old.remove();
+    var token = pickBookReadToken();
+    if (!token) {
+      showToast('凭证库里没有可用的阅读凭证，无法读取书库目录。', true);
+      return;
+    }
+    var overlay = document.createElement('div');
+    overlay.id = 'accessOverlay';
+    overlay.className = 'access-overlay';
+    var dialog = document.createElement('div');
+    dialog.className = 'access-dialog';
+    overlay.appendChild(dialog);
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+    }
+    function onKey(event) { if (event.key === 'Escape') close(); }
+    overlay.addEventListener('click', function (event) { if (event.target === overlay) close(); });
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+
+    var head = document.createElement('div');
+    head.className = 'access-head';
+    var title = document.createElement('h3');
+    title.textContent = '阅读范围 · ' + remarkOf(readerId);
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'ghost';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', close);
+    head.append(title, closeBtn);
+    var note = document.createElement('p');
+    note.className = 'access-note';
+    note.textContent = '普通读者默认什么都看不到。勾选“整本”后可见该书全部当前和以后新增的章节；不勾“整本”时只开放下方勾选的章节（TXT/EPUB 以整个文件为单位）。作者本人始终全部可见。保存后读者刷新页面生效。';
+    var body = document.createElement('div');
+    dialog.append(head, note, body);
+    var loading = document.createElement('div');
+    loading.className = 'access-empty';
+    loading.textContent = '正在读取书库目录…';
+    body.appendChild(loading);
+
+    var books;
+    try {
+      books = await loadBookCatalog(token);
+    } catch (err) {
+      loading.textContent = '读取书库目录失败：' + (err && err.message ? err.message : '请检查凭证') + '。请确认凭证库里有可读取 my-novel 的阅读凭证。';
+      loading.style.color = '#b04a55';
+      return;
+    }
+    body.replaceChildren();
+    if (!books.length) {
+      var noBooks = document.createElement('div');
+      noBooks.className = 'access-empty';
+      noBooks.textContent = '书库暂时没有可授权的书籍。';
+      body.appendChild(noBooks);
+      return;
+    }
+    var existing = accessBooksOf(record);
+    var bookStates = [];
+    books.forEach(function (book) {
+      var rule = existing[book.title];
+      var whole = accessRuleAll(rule);
+      var selected = accessRuleChapters(rule);
+      var box = document.createElement('div');
+      box.className = 'access-book';
+      var boxHead = document.createElement('div');
+      boxHead.className = 'access-book-head';
+      var name = document.createElement('div');
+      name.className = 'access-book-name';
+      name.textContent = book.title;
+      var wholeLabel = document.createElement('label');
+      wholeLabel.className = 'access-whole';
+      var wholeInput = document.createElement('input');
+      wholeInput.type = 'checkbox';
+      wholeInput.checked = whole;
+      wholeLabel.append(wholeInput, document.createTextNode('整本可见'));
+      boxHead.append(name, wholeLabel);
+      box.appendChild(boxHead);
+      var chaptersBox = document.createElement('div');
+      chaptersBox.className = 'access-chapters';
+      var chapterInputs = [];
+      book.files.forEach(function (file) {
+        var chapterLabel = document.createElement('label');
+        chapterLabel.className = 'access-chapter';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.dataset.rel = file.rel;
+        cb.checked = whole || selected.indexOf(file.rel) !== -1;
+        cb.disabled = whole;
+        var text = document.createElement('span');
+        text.textContent = file.label;
+        text.title = file.rel;
+        chapterLabel.append(cb, text);
+        if (whole) chapterLabel.classList.add('is-disabled');
+        cb.addEventListener('change', function () {
+          chapterLabel.classList.toggle('is-disabled', false);
+        });
+        chaptersBox.appendChild(chapterLabel);
+        chapterInputs.push(cb);
+      });
+      wholeInput.addEventListener('change', function () {
+        chapterInputs.forEach(function (cb) {
+          cb.disabled = wholeInput.checked;
+          cb.checked = wholeInput.checked;
+          cb.parentElement.classList.toggle('is-disabled', wholeInput.checked);
+        });
+      });
+      box.appendChild(chaptersBox);
+      body.appendChild(box);
+      bookStates.push({ book: book, wholeInput: wholeInput, chapterInputs: chapterInputs });
+    });
+    var actions = document.createElement('div');
+    actions.className = 'access-actions';
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'ghost';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', close);
+    var saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'primary';
+    saveBtn.textContent = '保存阅读范围';
+    saveBtn.addEventListener('click', async function () {
+      var accessBooks = {};
+      bookStates.forEach(function (st) {
+        if (st.wholeInput.checked) {
+          accessBooks[st.book.title] = { all: true, chapters: [] };
+          return;
+        }
+        var chapters = st.chapterInputs.filter(function (cb) { return cb.checked; }).map(function (cb) { return cb.dataset.rel; });
+        if (chapters.length) accessBooks[st.book.title] = { all: false, chapters: chapters };
+      });
+      var previousAccess = record.access;
+      var previousUpdatedAt = record.updatedAt;
+      record.access = { version: 1, books: accessBooks };
+      record.updatedAt = new Date().toISOString();
+      saveBtn.disabled = true;
+      saveBtn.textContent = '正在保存…';
+      try {
+        await saveRegistry('reader: set reading access for ' + readerId);
+        close();
+        render();
+        flash('已保存「' + remarkOf(readerId) + '」的阅读范围，读者刷新页面后生效。');
+      } catch (err) {
+        if (previousAccess === undefined) delete record.access;
+        else record.access = previousAccess;
+        record.updatedAt = previousUpdatedAt;
+        saveBtn.disabled = false;
+        saveBtn.textContent = '保存阅读范围';
+        var message = '阅读范围没有保存。';
+        if (err && err.status === 403) message = '回执查看凭证没有写入 readers.json 的权限。';
+        else if (err && err.status === 409) message = '写入冲突，请关闭窗口后重试。';
+        showToast(message, true);
+      }
+    });
+    actions.append(cancelBtn, saveBtn);
+    dialog.appendChild(actions);
+  }
+
   function renderReader(readerId, options) {
     options = options || {};
     var record = state.registry.readers[readerId] || null;
@@ -1106,6 +1420,7 @@
     idLine.className = 'reader-id';
     var idText = '匿名编号 ' + readerId + ' · ' + chapterCount + ' 章有当前圈注 · ' + noteCount + ' 处当前圈注';
     if (historyNoteCount > 0) idText += ' · 历史版本 ' + historyNoteCount + ' 处';
+    idText += ' · 阅读范围：' + (record ? accessSummary(record) : '未授权（看不到书）');
     if (record && record.disabled && record.replacedBy) {
       idText += ' · 已迁到 ' + remarkOf(record.replacedBy) + '（' + record.replacedBy + '）';
     }
@@ -1128,6 +1443,14 @@
       personalBtn.textContent = record.personal ? '取消专属书房' : '设为专属书房';
       personalBtn.addEventListener('click', function () { togglePersonal(readerId); });
       actions.appendChild(personalBtn);
+      if (record.role !== 'author') {
+        var accessBtn = document.createElement('button');
+        accessBtn.type = 'button';
+        accessBtn.className = 'ghost';
+        accessBtn.textContent = '阅读范围';
+        accessBtn.addEventListener('click', function () { openAccessEditor(readerId); });
+        actions.appendChild(accessBtn);
+      }
       var roleBtn = document.createElement('button');
       roleBtn.type = 'button';
       roleBtn.className = 'ghost';
@@ -3389,8 +3712,8 @@
       await saveRegistry('reader: role ' + readerId + ' = ' + record.role);
       render();
       flash(record.role === 'author'
-        ? '已把「' + remarkOf(readerId) + '」设为作者：阅读器里会显示“共读”，可查看全部读者贡献。'
-        : '已取消「' + remarkOf(readerId) + '」的作者角色。');
+        ? '已把「' + remarkOf(readerId) + '」设为作者：默认可见全部书籍和全部章节，阅读器里会显示“共读”，可查看全部读者贡献。'
+        : '已取消「' + remarkOf(readerId) + '」的作者角色：已按普通读者处理，请在“阅读范围”里授权；未授权时看不到任何书。');
     } catch (err) {
       record.role = previous;
       record.updatedAt = previousUpdatedAt;
