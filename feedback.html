@@ -252,7 +252,8 @@
   }
   .access-note { font-size: 12px; color: var(--muted); line-height: 1.8; margin: 0 0 12px; }
   .access-chapter { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 1.55; cursor: pointer; overflow-wrap: anywhere; }
-  .access-chapter input { margin-top: 3px; flex: none; }
+  .access-chapter input { width: auto; height: auto; margin: 3px 0 0; padding: 0; flex: none; }
+  .access-chapter span { flex: 1; min-width: 0; color: var(--ink); }
   .access-chapter.is-disabled { opacity: .55; }
   .access-empty { font-size: 12.5px; color: var(--muted); padding: 10px 0; line-height: 1.8; }
   .access-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -267,6 +268,7 @@
   .access-row-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
   .access-row-state { font-size: 11.5px; color: var(--muted); }
   .access-check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+  .access-check input, .access-radio input { width: auto; height: auto; margin: 0; padding: 0; flex: none; }
   .access-radio-row { display: flex; gap: 14px; flex-wrap: wrap; margin: 8px 0 10px; }
   .access-radio { display: flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
   .access-chapter-list { display: flex; flex-direction: column; gap: 0; max-height: 420px; overflow: auto; padding: 2px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0 12px; }
@@ -299,7 +301,7 @@
         <div class="topbar-kpi" title="当前待处理意见数（含待处理改法已定）"><span>待处理</span><strong id="kpiPending">0</strong></div>
       </div>
       <div class="topbar-actions">
-        <a class="back" href="./?v=20270101d">返回阅读</a>
+        <a class="back" href="./?v=20270101e">返回阅读</a>
         <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
       </div>
     </div>
