@@ -484,43 +484,81 @@
 
   function normalizeRegistry(raw) {
     const readers = raw && typeof raw.readers === 'object' && raw.readers ? raw.readers : {};
-    return { version: 1, readers };
+    return { version: 1, readers, allReadersAccess: normalizeAccessBooks(raw && raw.allReadersAccess) };
+  }
+
+  function normalizeAccessRule(rawRule) {
+    if (!rawRule) return null;
+    if (rawRule === '*') return { all: true, excluded: [], chapters: [] };
+    if (Array.isArray(rawRule)) {
+      const arrayChapters = Array.from(new Set(rawRule.map((item) => String(item || '').trim()).filter(Boolean)));
+      return arrayChapters.length ? { all: false, excluded: [], chapters: arrayChapters } : null;
+    }
+    const all = rawRule.all === true;
+    const excluded = Array.isArray(rawRule.excluded)
+      ? Array.from(new Set(rawRule.excluded.map(String).filter(Boolean)))
+      : [];
+    const chapters = Array.isArray(rawRule.chapters)
+      ? Array.from(new Set(rawRule.chapters.map(String).filter(Boolean)))
+      : [];
+    if (all) return { all: true, excluded, chapters: [] };
+    return chapters.length ? { all: false, excluded: [], chapters } : null;
+  }
+
+  function normalizeAccessBooks(raw) {
+    const source = raw && raw.books && typeof raw.books === 'object' && !Array.isArray(raw.books) ? raw.books : {};
+    const books = {};
+    Object.keys(source).forEach((title) => {
+      const rule = normalizeAccessRule(source[title]);
+      if (title && rule) books[title] = rule;
+    });
+    return { books };
   }
 
   function normalizeReaderAccess(rawAccess) {
-    const source = rawAccess && rawAccess.books && typeof rawAccess.books === 'object' && !Array.isArray(rawAccess.books)
-      ? rawAccess.books
+    const base = normalizeAccessBooks(rawAccess);
+    const denyBooks = rawAccess && Array.isArray(rawAccess.denyBooks)
+      ? Array.from(new Set(rawAccess.denyBooks.map(String).filter(Boolean)))
+      : [];
+    const denyChapters = {};
+    const dc = rawAccess && rawAccess.denyChapters && typeof rawAccess.denyChapters === 'object' && !Array.isArray(rawAccess.denyChapters)
+      ? rawAccess.denyChapters
       : {};
-    const books = {};
-    Object.keys(source).forEach((title) => {
-      const rule = source[title];
-      if (!title || !rule) return;
-      if (rule === '*' || rule.all === true) {
-        books[title] = { all: true, chapters: [] };
-        return;
-      }
-      const list = Array.isArray(rule) ? rule : (Array.isArray(rule.chapters) ? rule.chapters : []);
-      const chapters = Array.from(new Set(list.map((item) => String(item || '').trim()).filter(Boolean)));
-      if (chapters.length) books[title] = { all: false, chapters };
+    Object.keys(dc).forEach((title) => {
+      if (!title || !Array.isArray(dc[title])) return;
+      const list = Array.from(new Set(dc[title].map(String).filter(Boolean)));
+      if (list.length) denyChapters[title] = list;
     });
-    return { books };
+    return { books: base.books, denyBooks, denyChapters };
+  }
+
+  function accessRuleShowsChapter(rule, rel) {
+    if (!rule) return false;
+    if (rule.all) return !(rule.excluded || []).includes(rel);
+    return Array.isArray(rule.chapters) && rule.chapters.includes(rel);
   }
 
   function canSeeBook(book) {
     if (!book) return false;
     if (isAuthor()) return true;
     const access = state.auth && state.auth.access;
-    return !!(access && access.books && Object.prototype.hasOwnProperty.call(access.books, book.title));
+    if (!access) return false;
+    if ((access.denyBooks || []).includes(book.title)) return false;
+    const own = access.books && access.books[book.title];
+    const group = state.auth && state.auth.groupAccess && state.auth.groupAccess.books && state.auth.groupAccess.books[book.title];
+    return !!(own || group);
   }
 
   function canSeeChapter(book, rel) {
     if (!book || !rel) return false;
     if (isAuthor()) return true;
     const access = state.auth && state.auth.access;
-    const rule = access && access.books && access.books[book.title];
-    if (!rule) return false;
-    if (rule.all) return true;
-    return Array.isArray(rule.chapters) && rule.chapters.indexOf(rel) !== -1;
+    if (!access) return false;
+    if ((access.denyBooks || []).includes(book.title)) return false;
+    if (access.denyChapters && (access.denyChapters[book.title] || []).includes(rel)) return false;
+    const own = access.books && access.books[book.title];
+    const group = state.auth && state.auth.groupAccess && state.auth.groupAccess.books && state.auth.groupAccess.books[book.title];
+    return accessRuleShowsChapter(own, rel) || accessRuleShowsChapter(group, rel);
   }
 
   async function fetchReadersRegistry(feedbackToken) {
@@ -537,7 +575,7 @@
     } catch (_) {
       throw new ApiError(0, '网络连接失败，请检查网络后重试');
     }
-    if (res.status === 404) return { version: 1, readers: {} };
+    if (res.status === 404) return { version: 1, readers: {}, allReadersAccess: { books: {} } };
     if (!res.ok) throw new ApiError(res.status, '无法读取读者配对信息');
     const data = await res.json();
     try {
@@ -561,7 +599,7 @@
     if (record.readTokenHash !== readTokenHash || record.feedbackTokenHash !== feedbackTokenHash) {
       return { ok: false, readerId, message: '这两枚凭证不是同一套，请使用发给你的那一对凭证。' };
     }
-    return { ok: true, readerId, record };
+    return { ok: true, readerId, record, groupAccess: registry.allReadersAccess };
   }
 
   /* ---------- 书库 ---------- */
@@ -4958,7 +4996,8 @@
             remark: record.remark || '',
             personal: Boolean(record.personal),
             role: record.role || 'reader',
-            access: normalizeReaderAccess(record.access)
+            access: normalizeReaderAccess(record.access),
+            groupAccess: normalizeAccessBooks(pairing.groupAccess)
           });
           applyBranding(record);
           recordReaderLogin();
@@ -5126,7 +5165,8 @@
             personal: Boolean(auth.personal),
             role: auth.role || 'reader',
             access: auth.access
-          }
+          },
+          groupAccess: auth.groupAccess
         };
       }
       if (!pairing.ok) {
@@ -5146,6 +5186,7 @@
       auth.personal = Boolean(record.personal);
       auth.role = record.role || 'reader';
       auth.access = normalizeReaderAccess(record.access);
+      auth.groupAccess = normalizeAccessBooks(pairing.groupAccess);
       applyBranding(record);
       state.auth = auth;
       state.auth.branch = auth.branch || 'main';
