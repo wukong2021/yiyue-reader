@@ -269,7 +269,9 @@
   .access-check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
   .access-radio-row { display: flex; gap: 14px; flex-wrap: wrap; margin: 8px 0 10px; }
   .access-radio { display: flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
-  .access-chapter-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 5px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0 12px; }
+  .access-chapter-list { display: flex; flex-direction: column; gap: 0; max-height: 420px; overflow: auto; padding: 2px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0 12px; }
+  .access-chapter-list .access-chapter { align-items: flex-start; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); line-height: 1.6; }
+  .access-chapter-list .access-chapter:last-child { border-bottom: 0; }
 </style>
 </head>
 <body>
@@ -297,7 +299,7 @@
         <div class="topbar-kpi" title="当前待处理意见数（含待处理改法已定）"><span>待处理</span><strong id="kpiPending">0</strong></div>
       </div>
       <div class="topbar-actions">
-        <a class="back" href="./?v=20270101c">返回阅读</a>
+        <a class="back" href="./?v=20270101d">返回阅读</a>
         <button class="footer-btn" id="logoutBtn" type="button">退出登录</button>
       </div>
     </div>
@@ -1294,7 +1296,6 @@
     var books = Object.keys(map).map(function (title) { return map[title]; });
     books.sort(function (a, b) { return a.title.localeCompare(b.title, 'zh-CN', { numeric: true }); });
     await Promise.all(books.map(async function (book) {
-      book.files.sort(function (a, b) { return a.rel.localeCompare(b.rel, 'zh-CN', { numeric: true }); });
       var index = null;
       try {
         var res = await bookRepoFetch('contents/' + encodeRepoPath('books/' + book.title + '/chapters.json') + '?ref=main', token);
@@ -1310,6 +1311,22 @@
           var meta = index[file.rel] || index[file.name];
           if (meta) file.label = formatAccessChapterTitle(meta, file.title);
         }
+      });
+      book.files.sort(function (a, b) {
+        var aOutline = /^作品大纲/i.test(a.name.replace(/\.[^.]+$/, ''));
+        var bOutline = /^作品大纲/i.test(b.name.replace(/\.[^.]+$/, ''));
+        if (aOutline !== bOutline) return aOutline ? -1 : 1;
+        var ma = index ? (index[a.rel] || index[a.name]) : null;
+        var mb = index ? (index[b.rel] || index[b.name]) : null;
+        if (!ma && mb) return 1;
+        if (ma && !mb) return -1;
+        var aVolume = ma ? Number((String(ma.volume || '').match(/\d+/) || [0])[0]) : 0;
+        var bVolume = mb ? Number((String(mb.volume || '').match(/\d+/) || [0])[0]) : 0;
+        if (aVolume !== bVolume) return aVolume - bVolume;
+        var aNum = ma ? Number((String(ma.num == null ? '' : ma.num).match(/\d+/) || [0])[0]) : 0;
+        var bNum = mb ? Number((String(mb.num == null ? '' : mb.num).match(/\d+/) || [0])[0]) : 0;
+        if (aNum !== bNum) return aNum - bNum;
+        return a.rel.localeCompare(b.rel, 'zh-CN', { numeric: true });
       });
     }));
     return books;
