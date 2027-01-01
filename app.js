@@ -70,11 +70,12 @@
     'bootLoader', 'filterInput', 'bookCount', 'books', 'shelfEmpty', 'shelfLoading',
     'menuBtn', 'crumbBook', 'crumbChapter', 'searchBtn', 'themeBtn', 'fontBtn',
     'stage', 'welcome', 'welcomeTitle', 'welcomeText', 'pickBookBtn', 'reader',
-    'metaSource', 'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
+    'metaChars', 'metaTime', 'chapterTitle', 'prose', 'prevBtn',
     'tocBtn', 'nextBtn', 'statusDot', 'statusText', 'progressText', 'progressBar',
     'overlay', 'dialog', 'toast', 'mobileTocBtn',
     'ttsBar', 'ttsToggleBtn', 'ttsFallbackHint', 'annotationSheet', 'annotationSheetPanel',
-    'chapterComments', 'chapterCommentBtn', 'chapterCommentPreview', 'contributionBtn', 'chapterJoinBtn'
+    'chapterComments', 'chapterCommentBtn', 'chapterCommentPreview', 'contributionBtn', 'chapterJoinBtn',
+    'authorCopyActions', 'copyTitleBtn', 'copyBodyBtn'
   ].forEach((id) => { els[id] = $(id); });
 
   const state = {
@@ -697,7 +698,8 @@
     const parsed = parseMarkdownMeta(text);
     const body = String(parsed.body || '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim();
     if (!body) return [];
-    return [{ title: formatMarkdownTitle(parsed.meta, fallbackTitle), text: body }];
+    const rawTitle = parsed.meta && parsed.meta.title ? String(parsed.meta.title).trim() : '';
+    return [{ title: formatMarkdownTitle(parsed.meta, fallbackTitle), rawTitle, text: body }];
   }
 
   function normalizeChapterIndex(raw) {
@@ -866,7 +868,6 @@
       state.unitChapters = chapters;
       const target = options.toLast ? chapters.length - 1 : (Number(options.subIndex) || 0);
       state.subIndex = Math.max(0, Math.min(chapters.length - 1, target));
-      els.metaSource.textContent = 'GitHub 私有仓库';
       await checkForChapterUpdate({ force: true, throttleMs: 0, allowSheetOpen: false });
       if (requestId !== state.requestId) return;
       showReader();
@@ -937,7 +938,7 @@
 
   function cacheKey(unit) {
     const auth = state.auth || {};
-    return [auth.owner, auth.repo, auth.branch, unit.file.path, unit.file.sha, unit.kind].join('|');
+    return [auth.owner, auth.repo, auth.branch, unit.file.path, unit.file.sha, unit.kind, 'chapters-v2'].join('|');
   }
 
   async function cacheGet(key) {
@@ -3153,6 +3154,7 @@
   }
 
   function refreshContributionEntry() {
+    refreshAuthorCopyUI();
     updateContributionButton();
     if (!isAuthor() || !els.chapterJoinBtn) {
       if (els.chapterJoinBtn) els.chapterJoinBtn.classList.add('is-hidden');
@@ -4042,6 +4044,73 @@
     ttsPlay();
   }
 
+  /* ---------- 作者：一键复制标题 / 正文 ---------- */
+  const copyFlashTimers = {};
+
+  function refreshAuthorCopyUI() {
+    if (!els.authorCopyActions) return;
+    const chapter = state.unitChapters[state.subIndex];
+    const show = isAuthor() && !!state.book && !!chapter;
+    els.authorCopyActions.classList.toggle('is-hidden', !show);
+  }
+
+  async function copyPlainText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    try {
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      return document.execCommand('copy');
+    } catch (_) {
+      return false;
+    } finally {
+      ta.remove();
+    }
+  }
+
+  function flashCopyButton(btn) {
+    if (!btn) return;
+    const baseLabel = btn.id === 'copyTitleBtn' ? '复制标题' : '复制正文';
+    btn.textContent = '已复制 ✓';
+    clearTimeout(copyFlashTimers[btn.id]);
+    copyFlashTimers[btn.id] = setTimeout(() => { btn.textContent = baseLabel; }, 1500);
+  }
+
+  async function copyAuthorField(kind) {
+    if (!isAuthor()) return;
+    const chapter = state.unitChapters[state.subIndex];
+    if (!chapter) return;
+    let text;
+    let label;
+    if (kind === 'title') {
+      text = String(chapter.rawTitle || '').trim() || String(chapter.title || '');
+      label = '标题';
+    } else {
+      text = String(chapter.text || '');
+      label = '正文';
+    }
+    if (!text) {
+      toast('没有可复制的' + label);
+      return;
+    }
+    const ok = await copyPlainText(text);
+    toast(ok ? ('已复制' + label) : '复制失败，请重试');
+    if (ok) flashCopyButton(kind === 'title' ? els.copyTitleBtn : els.copyBodyBtn);
+  }
+
   /* ---------- 阅读 ---------- */
   function renderCurrent(save = true) {
     if (!state.book || !state.unitChapters.length) return;
@@ -4877,6 +4946,8 @@
     if (els.contributionBtn) els.contributionBtn.addEventListener('click', () => openContributionDialog(null));
     if (els.chapterCommentBtn) els.chapterCommentBtn.addEventListener('click', openChapterCommentWithVersionCheck);
     if (els.chapterJoinBtn) els.chapterJoinBtn.addEventListener('click', openChapterContribution);
+    if (els.copyTitleBtn) els.copyTitleBtn.addEventListener('click', () => copyAuthorField('title'));
+    if (els.copyBodyBtn) els.copyBodyBtn.addEventListener('click', () => copyAuthorField('body'));
     if (ttsState.systemSupported) {
       if (typeof window.speechSynthesis.addEventListener === 'function') {
         window.speechSynthesis.addEventListener('voiceschanged', refreshTtsVoiceSelect);

@@ -370,6 +370,10 @@ body[data-theme="night"] .form-error{color:#ef9a8c}
 .chapter-comment-preview:empty{display:none}
 .chapter-join{margin-left:2px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:10.5px;letter-spacing:.02em;padding:2px 9px;cursor:pointer;position:relative}
 .chapter-join.has-new::after{content:'';position:absolute;top:-2px;right:-2px;width:7px;height:7px;border-radius:50%;background:#c0504d}
+.author-copy-actions{display:inline-flex;align-items:center;gap:6px}
+.author-copy-btn{border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);font:inherit;font-size:10.5px;letter-spacing:.02em;padding:2px 9px;cursor:pointer;white-space:nowrap;user-select:none;-webkit-user-select:none}
+.author-copy-btn:hover{color:var(--ink);background:var(--shelf)}
+.author-copy-btn:active{transform:translateY(1px)}
 .contribution-btn{width:auto!important;min-width:0;padding:0 9px;font-size:12px;white-space:nowrap;position:relative}
 .contribution-btn.has-new::after{content:'';position:absolute;top:4px;right:3px;width:7px;height:7px;border-radius:50%;background:#c0504d}
 .contrib-note{font-size:12.5px;line-height:1.8;color:var(--muted);margin:0 0 10px}
